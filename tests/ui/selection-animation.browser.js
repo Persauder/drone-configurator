@@ -45,8 +45,8 @@ try {
   select('frame', 'frame-aster-450');
   const frame = await droneView.modelReady;
   check(droneView.selectionAnimationPhase === 'frame', 'Aster selection starts arm/bolt assembly');
-  check(droneView.frameSelectionDuration > 10 && droneView.frameSelectionDuration < 16,
-    'frame motion removes timeline-wide held frames and camera-only gaps');
+  check(droneView.frameSelectionDuration > 2.4 && droneView.frameSelectionDuration < 3.2,
+    `frame motion is compressed to ${droneView.frameSelectionDuration.toFixed(2)} s`);
   check(noMotors(frame), 'no motor nodes or geometry exist at frame start');
   check(armNodes(frame).every(Boolean), 'all four runtime arm animation groups exist');
   const boltNames = [1,2,3,4].flatMap((arm) => ['Top','Bottom'].flatMap((side) =>
@@ -62,7 +62,7 @@ try {
   const startPixels = screenshotPixels(droneView);
 
   stage('arms and bolts move in approved sequence');
-  droneView.seekSelectionAnimation(1);
+  droneView.seekSelectionAnimation(0.2);
   check(arms[0].position.distanceTo(start[0]) > 0.01, 'Arm_01 visibly moves');
   check(arms[1].position.distanceTo(start[1]) < 1e-5
     && arms[2].position.distanceTo(start[2]) < 1e-5
@@ -70,10 +70,10 @@ try {
   check(noMotors(frame), 'no motors appear while Arm_01 installs');
   const middlePixels = screenshotPixels(droneView);
   check(pixelChange(startPixels, middlePixels) > 100, 'frame motion changes rendered pixels');
-  droneView.seekSelectionAnimation(2);
+  droneView.seekSelectionAnimation(0.4);
   check(bolt.position.distanceTo(boltStart) > 0.001, 'Arm_01 bolt visibly inserts');
   check(noMotors(frame), 'no motors appear while bolts install');
-  droneView.seekSelectionAnimation(4);
+  droneView.seekSelectionAnimation(0.8);
   check(arms[1].position.distanceTo(start[1]) > 0.01, 'Arm_02 begins after Arm_01');
   check(arms[2].position.distanceTo(start[2]) < 1e-5, 'Arm_03 still waits');
   check(noMotors(frame), 'all four housings remain empty during frame assembly');
@@ -106,17 +106,18 @@ try {
   select('motor', 'motor-m2216');
   await droneView.motorReady;
   check(droneView.selectionAnimationPhase === 'motor', 'motor selection starts motor-only stage');
-  check(droneView.motorSelectionDuration > 4 && droneView.motorSelectionDuration < 7,
-    'motor motion omits the long preceding Blender frame timeline');
+  check(droneView.motorSelectionDuration > 0.75 && droneView.motorSelectionDuration < 1.1,
+    `motor motion is compressed to ${droneView.motorSelectionDuration.toFixed(2)} s`);
   const openRoots = motorRoots(frame);
   check(openRoots.every(Boolean), 'four open motor instances exist');
   check(openRoots.every((root) => near(root.position.y, 0.075, 1e-4)),
     'all motors begin detached on their local mounting axes');
   const motorStartPixels = screenshotPixels(droneView);
-  droneView.seekSelectionAnimation(0.6);
+  droneView.seekSelectionAnimation(0.15);
   check(openRoots[0].position.y < 0.075 - 0.005 && openRoots[0].position.y > 0,
     'Motor_01 visibly approaches its mount');
-  check(near(openRoots[1].position.y, 0.075, 1e-4), 'Motor_02 waits until Motor_01 installation');
+  check(near(openRoots[3].position.y, 0.075, 1e-4),
+    'Motor_04 still waits for its stagger while earlier motors move');
   check(pixelChange(motorStartPixels, screenshotPixels(droneView)) > 20,
     'motor motion changes rendered pixels');
   droneView.seekSelectionAnimation(droneView.motorSelectionDuration);
@@ -129,7 +130,7 @@ try {
       'propeller anchor survives open-motor installation');
   }
 
-  stage('closed variant replaces only motors');
+  stage('M2814 variant replaces only motors');
   const armFinal = arms.map((arm) => arm.matrixWorld.clone());
   select('motor', 'motor-m2814');
   await droneView.motorReady;
@@ -137,17 +138,17 @@ try {
   check(droneView.selectionAnimationPhase === 'motor', 'motor change does not restart frame assembly');
   check(openRoots.every((root) => root.parent === null), 'old open motors removed');
   check(closedRoots.every((root) => near(root.position.y, 0.075, 1e-4)),
-    'closed motors start detached');
+    'M2814 motors start detached');
   check(arms.every((arm, index) => arm.matrixWorld.elements.every((value, element) =>
     near(value, armFinal[index].elements[element]))), 'arms remain assembled during motor change');
   droneView.seekSelectionAnimation(droneView.motorSelectionDuration);
   check(closedRoots.every((root) => near(root.position.y, 0, 1e-5)),
-    'four closed motors finish seated');
+    'four M2814 motors finish seated');
   select('motor', 'motor-m2216');
   await droneView.motorReady;
   droneView.seekSelectionAnimation(droneView.motorSelectionDuration);
   check(motorRoots(frame).every((root) => root.getObjectByName('SmallMotorOpen_Base')),
-    'switching back installs four open motors');
+    'switching back installs four M2216 motors');
 
   stage('unrelated changes and clear motor');
   const currentRoots = motorRoots(frame);
@@ -168,13 +169,16 @@ try {
   stage('switching frames cancels animation');
   select('frame', 'frame-aster-680');
   await droneView.modelReady;
-  select('motor', 'motor-m2216');
+  select('motor', 'motor-m3508');
   await droneView.motorReady;
   select('frame', 'frame-aster-450');
   const again = await droneView.modelReady;
+  select('motor', 'motor-m2216');
   check(droneView.selectionAnimationPhase === 'frame' && noMotors(again),
     'preselected motor remains absent throughout new frame assembly');
   droneView.seekSelectionAnimation(droneView.frameSelectionDuration);
+  await droneView.requiredElectronicsReady;
+  await new Promise((resolve) => setTimeout(resolve, 0));
   await droneView.batteryReady;
   check(droneView.selectionAnimationPhase === 'battery' && noMotors(again),
     'preselected battery installs before motors');
@@ -231,7 +235,7 @@ try {
   }
   check(errors.length === 0, `browser errors: ${errors.join('; ')}`);
   document.querySelector('#smoke-result').textContent =
-    `PASS: visible motor-free arm and bolt assembly (${droneView.frameSelectionDuration.toFixed(2)} s); exact static final transforms; sequential open/closed motor installation (${droneView.motorSelectionDuration.toFixed(2)} s); independent selection stages; cancel and clear; no browser errors`;
+    `PASS: visible motor-free arm and bolt assembly (${droneView.frameSelectionDuration.toFixed(2)} s); exact static final transforms; staggered M2216/M2814 motor installation (${droneView.motorSelectionDuration.toFixed(2)} s); independent selection stages; cancel and clear; no browser errors`;
 } catch (error) {
   document.querySelector('#smoke-result').textContent = `FAIL: ${error.stack ?? error}; browser errors: ${errors.join('; ')}`;
 } finally {

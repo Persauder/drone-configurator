@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SELECTION_TIMING } from './animationTimings';
 
 const ARM_NAMES = [1, 2, 3, 4].map((index) => `SmallQuad_Arm${String(index).padStart(2, '0')}_Assembly`);
 const MOTOR_NAMES = [1, 2, 3, 4].map((index) => `SmallQuad_Motor_${String(index).padStart(2, '0')}`);
@@ -12,6 +13,10 @@ const BOLT_NAMES = [1, 2, 3, 4].flatMap((arm) =>
     [1, 2, 3, 4].map((bolt) =>
       `SmallQuad_Arm${String(arm).padStart(2, '0')}_Bolt_${side}_${String(bolt).padStart(2, '0')}`)));
 
+const CAMERA_NAMES = ['SmallQuad_Camera'];
+const GIMBAL_NAMES = ['SmallQuad_Gimbal'];
+const GIMBAL_CAMERA_NAMES = ['SmallQuad_GimbalCamera'];
+
 export const FRAME_CLIP_NAMES = [...ARM_NAMES, ...BOLT_NAMES] as const;
 export const MOTOR_CLIP_NAMES = MOTOR_NAMES as readonly string[];
 export const ESC_CLIP_NAMES = ESC_NAMES as readonly string[];
@@ -19,6 +24,9 @@ export const BATTERY_CLIP_NAMES = BATTERY_NAMES as readonly string[];
 export const PROPELLER_CLIP_NAMES = [
   ...PROPELLER_NAMES, ...PROP_NUT_NAMES, ...PROP_NUT_MESH_NAMES,
 ] as const;
+export const CAMERA_CLIP_NAMES = CAMERA_NAMES as readonly string[];
+export const GIMBAL_CLIP_NAMES = GIMBAL_NAMES as readonly string[];
+export const GIMBAL_CAMERA_CLIP_NAMES = GIMBAL_CAMERA_NAMES as readonly string[];
 
 export interface MotionWindow {
   firstChange: number;
@@ -106,34 +114,84 @@ export function analyzeMotion(source: readonly THREE.AnimationClip[], names: rea
   return timing(requiredClips(source, names)).window;
 }
 
-function compactClips(source: readonly THREE.AnimationClip[], names: readonly string[]): {
-  clips: THREE.AnimationClip[]; window: MotionWindow;
-} {
+function compactClip(
+  original: THREE.AnimationClip,
+  window: MotionWindow,
+  warp: (time: number) => number,
+  offset: number,
+  speed: number,
+): THREE.AnimationClip {
+  const tracks = original.tracks.map((track) => {
+    const width = track.getValueSize();
+    const times = [offset];
+    const values = Array.from(track.values.slice(0, width));
+    let previous = offset - 1;
+    for (let index = 1; index < track.times.length; index++) {
+      const time = track.times[index];
+      if (time < window.firstChange - 1e-5 || time > window.lastChange + 1e-5) continue;
+      const next = offset + warp(time) / speed;
+      if (next <= previous + 1e-7) continue;
+      times.push(next);
+      values.push(...Array.from(track.values.slice(index * width, (index + 1) * width)));
+      previous = next;
+    }
+    const copy = track.clone();
+    copy.times = Float32Array.from(times);
+    copy.values = Float32Array.from(values);
+    return copy;
+  });
+  return new THREE.AnimationClip(original.name, offset + window.duration / speed, tracks);
+}
+
+function compactClips(
+  source: readonly THREE.AnimationClip[],
+  names: readonly string[],
+  speed = 1,
+): { clips: THREE.AnimationClip[]; window: MotionWindow } {
   const originals = requiredClips(source, names);
   const { window, warp } = timing(originals);
-  const clips = originals.map((original) => {
-    const tracks = original.tracks.map((track) => {
-      const width = track.getValueSize();
-      const times = [0];
-      const values = Array.from(track.values.slice(0, width));
-      let previous = -1;
-      for (let index = 1; index < track.times.length; index++) {
-        const time = track.times[index];
-        if (time < window.firstChange - 1e-5 || time > window.lastChange + 1e-5) continue;
-        const next = warp(time);
-        if (next <= previous + 1e-7) continue;
-        times.push(next);
-        values.push(...Array.from(track.values.slice(index * width, (index + 1) * width)));
-        previous = next;
-      }
-      const copy = track.clone();
-      copy.times = Float32Array.from(times);
-      copy.values = Float32Array.from(values);
-      return copy;
-    });
-    return new THREE.AnimationClip(original.name, window.duration, tracks);
+  const clips = originals.map((original) => compactClip(original, window, warp, 0, speed));
+  const duration = Math.max(...clips.map((clip) => clip.duration));
+  return {
+    clips,
+    window: { firstChange: 0, lastChange: duration, duration, removedIdle: 0 },
+  };
+}
+
+/**
+ * Compact several animation clips while starting each group at a short stagger.
+ * Used for four motors and four propeller/cap groups so the replacement does not
+ * wait for each rotor to finish completely.
+ */
+function compactGroupedClips(
+  source: readonly THREE.AnimationClip[],
+  names: readonly string[],
+  groupOf: (name: string, index: number) => number,
+  stagger: number,
+  speed: number,
+): { clips: THREE.AnimationClip[]; window: MotionWindow } {
+  const originals = requiredClips(source, names);
+  const groups = new Map<number, THREE.AnimationClip[]>();
+  originals.forEach((clip, index) => {
+    const group = groupOf(clip.name, index);
+    const list = groups.get(group) ?? [];
+    list.push(clip);
+    groups.set(group, list);
   });
-  return { clips, window };
+  const clips: THREE.AnimationClip[] = [];
+  for (const [group, groupClips] of groups) {
+    const { window, warp } = timing(groupClips);
+    const offset = group * stagger;
+    for (const clip of groupClips) {
+      clips.push(compactClip(clip, window, warp, offset, speed));
+    }
+  }
+  clips.sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name));
+  const duration = Math.max(...clips.map((clip) => clip.duration));
+  return {
+    clips,
+    window: { firstChange: 0, lastChange: duration, duration, removedIdle: 0 },
+  };
 }
 
 function lastPosition(clip: THREE.AnimationClip): THREE.Vector3 {
@@ -205,7 +263,7 @@ export function prepareFrameAssembly(frame: THREE.Group, source: readonly THREE.
   for (const name of BOLT_NAMES) {
     if (!frame.getObjectByName(name)) throw new Error(`Static Aster frame is missing ${name}.`);
   }
-  const { clips, window } = compactClips(source, FRAME_CLIP_NAMES);
+  const { clips, window } = compactClips(source, FRAME_CLIP_NAMES, SELECTION_TIMING.frame.speed);
   return { playback: createPlayback(frame, clips), window };
 }
 
@@ -216,7 +274,10 @@ export function prepareMotorInstallation(frame: THREE.Group, source: readonly TH
     const root = frame.getObjectByName(name);
     if (!root) throw new Error(`Runtime motor root ${name} is missing.`);
   }
-  const { clips, window } = compactClips(source, MOTOR_CLIP_NAMES);
+  const { clips, window } = compactGroupedClips(
+    source, MOTOR_CLIP_NAMES, (_name, index) => index,
+    SELECTION_TIMING.motor.stagger, SELECTION_TIMING.motor.speed,
+  );
   return { playback: createPlayback(frame, clips), window };
 }
 
@@ -226,7 +287,7 @@ export function prepareEscInstallation(frame: THREE.Group, source: readonly THRE
   for (const name of ESC_NAMES) {
     if (!frame.getObjectByName(name)) throw new Error(`Runtime ESC root ${name} is missing.`);
   }
-  const { clips, window } = compactClips(source, ESC_CLIP_NAMES);
+  const { clips, window } = compactClips(source, ESC_CLIP_NAMES, SELECTION_TIMING.esc.speed);
   return { playback: createPlayback(frame, clips), window };
 }
 
@@ -236,7 +297,7 @@ export function prepareBatteryInstallation(frame: THREE.Group, source: readonly 
   if (!frame.getObjectByName('SmallQuad_Battery')) {
     throw new Error('Runtime battery root SmallQuad_Battery is missing.');
   }
-  const { clips, window } = compactClips(source, BATTERY_CLIP_NAMES);
+  const { clips, window } = compactClips(source, BATTERY_CLIP_NAMES, SELECTION_TIMING.battery.speed);
   return { playback: createPlayback(frame, clips), window };
 }
 
@@ -246,6 +307,107 @@ export function preparePropellerInstallation(frame: THREE.Group, source: readonl
   for (const name of PROPELLER_CLIP_NAMES) {
     if (!frame.getObjectByName(name)) throw new Error(`Runtime propeller target ${name} is missing.`);
   }
-  const { clips, window } = compactClips(source, PROPELLER_CLIP_NAMES);
+  const { clips, window } = compactGroupedClips(
+    source, PROPELLER_CLIP_NAMES, (_name, index) => index % 4,
+    SELECTION_TIMING.propeller.stagger, SELECTION_TIMING.propeller.speed,
+  );
   return { playback: createPlayback(frame, clips), window };
+}
+
+/**
+ * Procedural staggered seating playback for components without a source clip
+ * (used by the VEGA propeller family). Each target lowers from above its
+ * anchor while optionally rotating into its final shaft alignment.
+ */
+export function createStaggeredSeatPlayback(
+  targets: readonly THREE.Object3D[],
+  options: {
+    dropHeight: number;
+    baseDuration: number;
+    stagger: number;
+    rotations?: readonly number[];
+  },
+): { playback: SelectionPlayback; window: MotionWindow } {
+  const { dropHeight, baseDuration, stagger, rotations } = options;
+  const count = targets.length;
+  const duration = baseDuration + Math.max(0, count - 1) * stagger;
+  const basePositions = targets.map((target) => target.position.clone());
+  const baseRotations = targets.map((target) => target.rotation.y);
+  let time = 0;
+  let stopped = false;
+  const apply = (current: number): void => {
+    for (let index = 0; index < count; index += 1) {
+      const local = THREE.MathUtils.clamp(current - index * stagger, 0, baseDuration);
+      const progress = baseDuration > 0 ? local / baseDuration : 1;
+      const eased = 1 - (1 - progress) ** 3;
+      const target = targets[index];
+      target.position.copy(basePositions[index]);
+      target.position.y += dropHeight * (1 - eased);
+      target.rotation.y = baseRotations[index]
+        + (rotations?.[index] ?? 0) * (1 - eased);
+      target.visible = true;
+    }
+  };
+  apply(0);
+  return {
+    window: { firstChange: 0, lastChange: duration, duration, removedIdle: 0 },
+    playback: {
+      duration,
+      get time() { return time; },
+      update(deltaSeconds: number): boolean {
+        if (stopped) return true;
+        time = Math.min(duration, time + Math.max(0, deltaSeconds));
+        apply(time);
+        if (time >= duration) stopped = true;
+        return time >= duration;
+      },
+      seek(seconds: number): void {
+        if (stopped) return;
+        time = THREE.MathUtils.clamp(seconds, 0, duration);
+        apply(time);
+        if (time >= duration) stopped = true;
+      },
+      finish(): void {
+        time = duration;
+        apply(duration);
+        stopped = true;
+      },
+      cancel(): void {
+        stopped = true;
+      },
+    },
+  };
+}
+
+export function prepareCameraInstallation(camera: THREE.Object3D, source: readonly THREE.AnimationClip[]): {
+  playback: SelectionPlayback; window: MotionWindow;
+} {
+  if (camera.name !== CAMERA_NAMES[0]) {
+    throw new Error(`Runtime camera root ${CAMERA_NAMES[0]} is missing.`);
+  }
+  const { clips, window } = compactClips(
+    source, CAMERA_CLIP_NAMES, SELECTION_TIMING.camera.speed);
+  return { playback: createPlayback(camera, clips), window };
+}
+
+export function prepareGimbalInstallation(gimbal: THREE.Object3D, source: readonly THREE.AnimationClip[]): {
+  playback: SelectionPlayback; window: MotionWindow;
+} {
+  if (gimbal.name !== GIMBAL_NAMES[0]) {
+    throw new Error(`Runtime gimbal root ${GIMBAL_NAMES[0]} is missing.`);
+  }
+  const { clips, window } = compactClips(
+    source, GIMBAL_CLIP_NAMES, SELECTION_TIMING.gimbal.speed);
+  return { playback: createPlayback(gimbal, clips), window };
+}
+
+export function prepareGimbalCameraInstallation(gimbal: THREE.Object3D, source: readonly THREE.AnimationClip[]): {
+  playback: SelectionPlayback; window: MotionWindow;
+} {
+  if (!gimbal.getObjectByName(GIMBAL_CAMERA_NAMES[0])) {
+    throw new Error(`Runtime gimbal camera ${GIMBAL_CAMERA_NAMES[0]} is missing.`);
+  }
+  const { clips, window } = compactClips(
+    source, GIMBAL_CAMERA_CLIP_NAMES, SELECTION_TIMING.gimbalCamera.speed);
+  return { playback: createPlayback(gimbal, clips), window };
 }

@@ -34,6 +34,8 @@ try {
   check(mounts(frame).every((mount) => instances(mount).length === 0),
     'no motors are visible during arm assembly, even with a motor selected');
   droneView.seekSelectionAnimation(droneView.frameSelectionDuration);
+  await droneView.requiredElectronicsReady;
+  await new Promise((resolve) => setTimeout(resolve, 0));
   await droneView.motorReady;
   check(droneView.selectionAnimationPhase === 'motor', 'selected motors start only after frame assembly');
   droneView.seekSelectionAnimation(droneView.motorSelectionDuration);
@@ -64,10 +66,10 @@ try {
   select('motor', 'motor-m2814');
   await droneView.motorReady;
   droneView.seekSelectionAnimation(droneView.motorSelectionDuration);
-  check(mounts(frame).every((mount) => instances(mount).length === 1), 'closed motor selection retains one motor per mount');
+  check(mounts(frame).every((mount) => instances(mount).length === 1), 'M2814 selection retains one motor per mount');
   check(mounts(frame).every((mount, index) => instances(mount)[0].getObjectByName(
     `SmallQuad_Motor${String(index + 1).padStart(2, '0')}_PropellerMount`)),
-    'closed motor anchors preserved');
+    'M2814 anchors preserved');
   check(originalInstances.every((motor) => motor.parent === null), 'old motors detached');
   select('motor', 'motor-m2216');
   await droneView.motorReady;
@@ -91,7 +93,7 @@ try {
   race.seekSelectionAnimation(race.frameSelectionDuration);
   const fetchBeforeRace = window.fetch;
   const gates = new Map();
-  for (const path of ['/models/motors/small/small_motor_open.glb', '/models/motors/small/small_motor_closed.glb']) {
+  for (const path of ['/models/motors/small/small_motor_open.glb', '/models/motors/small/m2814_700kv.glb']) {
     let release;
     const promise = new Promise((resolve) => { release = resolve; });
     gates.set(path, { promise, release });
@@ -104,14 +106,14 @@ try {
   try {
     const staleOpen = race.setSelectedMotor('motor-m2216');
     const newestClosed = race.setSelectedMotor('motor-m2814');
-    gates.get('/models/motors/small/small_motor_closed.glb').release();
+    gates.get('/models/motors/small/m2814_700kv.glb').release();
     await newestClosed;
     gates.get('/models/motors/small/small_motor_open.glb').release();
     await staleOpen;
     check(mounts(raceFrame).every((mount, index) => instances(mount).length === 1
       && instances(mount)[0].getObjectByName(
         `SmallQuad_Motor${String(index + 1).padStart(2, '0')}_PropellerMount`)),
-    'late open-motor request cannot overwrite newer closed selection');
+    'late M2216 request cannot overwrite newer M2814 selection');
   } finally {
     window.fetch = fetchBeforeRace;
     race.renderer.setAnimationLoop(null);
@@ -130,7 +132,7 @@ try {
   const assemblyGate = new Promise((resolve) => { releaseAssembly = resolve; });
   window.fetch = (input, init) => {
     const path = new URL(typeof input === 'string' ? input : input.url, location.href).pathname;
-    return path === '/models/animations/aster-450/aster450_full_assembly.glb'
+    return path === '/models/animations/aster-450/aster450_full_assembly_presentation.glb'
       ? assemblyGate.then(() => fetchBeforeAssemblyRace(input, init))
       : fetchBeforeAssemblyRace(input, init);
   };
@@ -139,8 +141,8 @@ try {
     const replacement = staleViewer.setDroneFrame(4, 'frame-aster-680');
     releaseAssembly();
     check(await staleAssembly === false, 'obsolete assembly request is ignored');
-    const generic = await replacement;
-    check(generic.getObjectByName('Quad_Body') && !staleViewer.scene.getObjectByName('Aster450_AssemblyPresentation'),
+    const vega = await replacement;
+    check(vega.getObjectByName('Vega_Root') && !staleViewer.scene.getObjectByName('Aster450_AssemblyPresentation'),
       'stale animated GLB cannot replace a newer frame selection');
   } finally {
     window.fetch = fetchBeforeAssemblyRace;
@@ -162,8 +164,52 @@ try {
   const earlyCap = animated.getObjectByName('SmallQuad_PropNut_01_Mesh');
   check(earlyProp && earlyCap && earlyProp.scale.length() < 1e-5 && earlyCap.scale.length() < 1e-5,
     'dedicated full assembly begins with propellers and caps hidden');
+  const earlyEsc = animated.getObjectByName('SmallESC_Base');
+  const earlyBattery = animated.getObjectByName('SmallBattery_Body');
+  const earlyFc = animated.getObjectByName('SmallQuad_FlightController');
+  const earlyGnss = animated.getObjectByName('SmallQuad_GNSS');
+  const earlyRc = animated.getObjectByName('SmallQuad_RCReceiver');
+  const earlyAntenna = animated.getObjectByName('SmallQuad_RCAntenna');
+  const earlyMotor = animated.getObjectByName('SmallQuad_Motor_01');
+  const earlyPropMesh = animated.getObjectByName('SmallQuad_Propeller_01_Mesh');
+  const earlyNutMesh = animated.getObjectByName('SmallQuad_PropNut_01_Mesh');
+  check(earlyEsc && earlyBattery && earlyFc && earlyGnss && earlyRc && earlyAntenna
+    && earlyMotor && earlyPropMesh && earlyNutMesh,
+    'internal, required-electronics, motor and propeller nodes found in presentation');
+  droneView.seekAssembly(0.9);
+  check(arm.scale.x > 0.9 && earlyEsc.scale.x < 1e-5 && earlyBattery.scale.x < 1e-5
+    && earlyFc.scale.x < 1e-5 && earlyGnss.scale.x < 1e-5
+    && earlyRc.scale.x < 1e-5 && earlyAntenna.scale.x < 1e-5,
+    'full assembly starts with frame/arms visible and all components hidden');
+  droneView.seekAssembly(23.5);
+  check(earlyFc.scale.x > 0.9 && earlyGnss.scale.x < 1e-5
+    && earlyRc.scale.x < 1e-5 && earlyAntenna.scale.x < 1e-5
+    && earlyEsc.scale.x < 1e-5 && earlyBattery.scale.x < 1e-5,
+    'Flight Controller installs after the frame before GNSS, RC, ESC and battery');
+  droneView.seekAssembly(24.1);
+  check(earlyGnss.scale.x > 0.9 && earlyRc.scale.x < 1e-5 && earlyAntenna.scale.x < 1e-5,
+    'GNSS installs after the Flight Controller');
+  droneView.seekAssembly(25.3);
+  check(earlyRc.scale.x > 0.9 && earlyAntenna.scale.x < 1e-5,
+    'RC Receiver installs after GNSS and before its antenna');
+  droneView.seekAssembly(26.1);
+  check(earlyAntenna.scale.x > 0.9, 'RC antenna installs with the RC Receiver system');
+  droneView.seekAssembly(26.8);
+  check(earlyEsc.scale.x > 0.9 && earlyBattery.scale.x < 1e-5,
+    'ESC installs after the required electronics and before the battery');
+  droneView.seekAssembly(28.5);
+  check(earlyBattery.scale.x > 0.9, 'battery installs after the ESC');
+  droneView.seekAssembly(31);
+  check(earlyMotor.scale.x > 0.9 && earlyPropMesh.scale.x < 1e-5,
+    'motors install after the battery and before propellers');
+  droneView.seekAssembly(40.5);
+  check(earlyPropMesh.scale.x > 0.9 && earlyNutMesh.scale.x < 1e-5,
+    'propellers install before their retaining nuts');
+  droneView.seekAssembly(42.1);
+  check(earlyNutMesh.scale.x > 0.9, 'retaining nuts install after their propellers');
+  droneView.seekAssembly(0);
   const initialX = arm.position.x;
-  droneView.seekAssembly(2);
+  droneView.seekAssembly(3);
   check(Math.abs(arm.position.x - initialX) > 1e-5 && droneView.assemblyTime > 0,
     `AnimationMixer visibly advances an arm from exported keyframes (t=${droneView.assemblyTime}, duration=${droneView.assemblyDuration}, x=${initialX}->${arm.position.x}, status=${droneView.assemblyStatus})`);
 
@@ -192,6 +238,32 @@ try {
     check(prop && cap && cap.scale.x > 0.999,
       'dedicated full assembly finishes with four visible propellers and caps');
   }
+  const finalAntenna = animated.getObjectByName('SmallQuad_RCAntenna');
+  const finalBattery = animated.getObjectByName('SmallQuad_Battery');
+  const finalEsc = animated.getObjectByName('SmallQuad_ESC_4in1');
+  const antennaMount = animated.getObjectByName('SmallQuad_AntennaMount');
+  const batteryMount = animated.getObjectByName('SmallQuad_BatteryMount');
+  const escMount = animated.getObjectByName('SmallQuad_ESCMount');
+  const finalConnector = finalBattery?.getObjectByName('SmallBattery_Connector');
+  check(finalAntenna?.parent === antennaMount
+    && Math.abs(finalAntenna.getWorldPosition(new THREE.Vector3()).x - 0.012) < 1e-5,
+    'presentation finishes with the new rear-right antenna');
+  check(finalBattery?.parent === batteryMount
+    && finalEsc?.parent === escMount
+    && finalConnector?.parent?.name === 'SmallBattery_Assembly',
+    'presentation keeps battery, connector and ESC on their new mounts');
+  check(animated.getObjectsByProperty('name', 'SmallQuad_ESC_4in1').length === 1
+    && animated.getObjectsByProperty('name', 'SmallQuad_Battery').length === 1,
+    'presentation has exactly one ESC and one battery');
+  const finalBatteryWorld = finalBattery.getWorldPosition(new THREE.Vector3());
+  const finalConnectorWorld = finalConnector.getWorldPosition(new THREE.Vector3());
+  check(finalConnectorWorld.z < finalBatteryWorld.z - 0.03,
+    'presentation finishes with the battery connector externally rear-facing');
+  check(Math.abs(batteryMount.position.z + 0.0488) < 1e-5
+    && Math.abs(escMount.position.x - 0.012) < 1e-5
+    && Math.abs(escMount.position.y - 0.014) < 1e-5
+    && Math.abs(escMount.position.z - 0.012) < 1e-5,
+    'presentation uses the swapped battery/ESC mount transforms');
   for (let index = 1; index <= 4; index++) {
     const suffix = String(index).padStart(2, '0');
     const motor = animated.getObjectByName(`SmallQuad_Motor_${suffix}`);
@@ -214,6 +286,11 @@ try {
   document.getElementById('assembly-exit').click();
   check(droneView.assemblyStatus === 'idle' && frame.parent === droneView.scene && animated.parent === null,
     'Exit restores modular frame and removes animation instance');
+  await droneView.requiredElectronicsReady;
+  await wait(100);
+  check(['SmallQuad_FlightController', 'SmallQuad_GNSS', 'SmallQuad_RCReceiver', 'SmallQuad_RCAntenna']
+    .every((name) => frame.getObjectsByProperty('name', name).length === 1),
+    'Exit restores the configured required electronics');
   check(configuration.frame.id === 'frame-aster-450' && configuration.rotorCount === 4
     && configuration.motor.id === 'motor-m2216', 'configuration state is preserved');
   check(mounts(frame).every((mount) => instances(mount).length === 1), 'four configured motors restored');
@@ -222,7 +299,7 @@ try {
   check(document.getElementById('assembly-actions').hidden, 'animation control hidden for non-Aster frame');
   check(errors.length === 0, `browser errors: ${errors.join('; ')}`);
   document.querySelector('#smoke-result').textContent =
-    'PASS: four modular motors; stable motor switching; real GLB arm motion; pause, resume, restart, completion, replay and exit; state preserved; no browser errors';
+    'PASS: four modular motors; stable motor switching; real GLB frame/arms then FC, GNSS, RC receiver, new rear-right antenna, front-bay ESC, rear-bay battery with external XT60 connector, motors, propellers; pause, resume, restart, completion, replay and exit; state preserved; no browser errors';
 } catch (error) {
   document.querySelector('#smoke-result').textContent = `FAIL: ${error.stack ?? error}; browser errors: ${errors.join('; ')}`;
 } finally {
