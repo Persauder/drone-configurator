@@ -38,7 +38,7 @@ export function getMassAccountingStatus(
   };
   if (configuration.frame) check('Frame', configuration.frame.weightKg);
   if (configuration.motor) check('Motor', configuration.motor.weightKg);
-  if (configuration.propeller) check('Propeller', configuration.propeller.weightKg);
+  if (configuration.propeller) check('Propeller', configuration.propeller.weightKg, configuration.propeller.estimated === true);
   if (configuration.esc) check('ESC', configuration.esc.weightKg);
   if (configuration.battery) check('Battery', configuration.battery.weightKg);
   for (const component of configuration.electronics) {
@@ -106,11 +106,15 @@ export function calculateEscQuantity(esc: ESC | undefined, rotorCount: number | 
   return rotorCount !== undefined && Number.isInteger(rotorCount) && rotorCount > 0 ? rotorCount : 0;
 }
 
-function calculateElectronicsPowerW(configuration: DroneConfiguration): number {
-  return configuration.electronics.reduce(
-    (total, component) => total + validNonNegative(component.averagePowerW),
-    0,
-  );
+export function missingPowerComponents(configuration: DroneConfiguration): string[] {
+  return configuration.electronics.filter(({ averagePowerW: watts }) =>
+    watts === undefined || !Number.isFinite(watts) || watts < 0).map(item => item.name);
+}
+
+function calculateElectronicsPowerW(configuration: DroneConfiguration): number | undefined {
+  if (missingPowerComponents(configuration).length) return undefined;
+  const watts = configuration.electronics.reduce((sum, item) => sum + item.averagePowerW!, 0);
+  return Number.isFinite(watts) ? watts : undefined;
 }
 
 export function calculateTotalMass(configuration: DroneConfiguration): number | undefined {
@@ -164,7 +168,8 @@ export function calculateThrustToWeight(
   const totalThrustKg = calculateTotalThrustKg(configuration);
   const totalMassKg = calculateTotalMass(configuration);
 
-  if (totalThrustKg === undefined || totalMassKg === undefined || totalMassKg <= 0) {
+  if (!getMassAccountingStatus(configuration).complete
+    || totalThrustKg === undefined || totalMassKg === undefined || totalMassKg <= 0) {
     return undefined;
   }
 
@@ -219,7 +224,7 @@ export function calculateCurrentAndPower(
   const hasValidBatteryVoltage = battery
     && Number.isFinite(battery.voltage)
     && battery.voltage > 0;
-  const electronicsCurrent = hasValidBatteryVoltage
+  const electronicsCurrent = hasValidBatteryVoltage && electronicsPowerW !== undefined
     ? electronicsPowerW / battery.voltage
     : undefined;
   const totalAverageCurrent = motorAverageCurrent !== undefined
@@ -269,10 +274,7 @@ export function calculateEstimatedHoverPowerW(
     || maxCurrent === undefined
     || !Number.isFinite(maxCurrent)
     || maxCurrent <= 0
-    || configuration.electronics.some(
-      (component) => component.averagePowerW === undefined
-        || !Number.isFinite(component.averagePowerW) || component.averagePowerW < 0,
-    )) {
+    || !getMassAccountingStatus(configuration).complete) {
     return undefined;
   }
 
@@ -292,6 +294,7 @@ export function calculateEstimatedHoverPowerW(
   const propulsionPowerFraction = Math.pow(hoverThrustFraction, 1.5);
   const estimatedPropulsionPowerW = maxPropulsionPowerW * propulsionPowerFraction;
   const electronicsPowerW = calculateElectronicsPowerW(configuration);
+  if (electronicsPowerW === undefined) return undefined;
   const estimatedHoverPowerW = estimatedPropulsionPowerW + electronicsPowerW;
 
   return Number.isFinite(estimatedHoverPowerW) && estimatedHoverPowerW > 0

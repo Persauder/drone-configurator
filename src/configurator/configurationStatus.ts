@@ -1,3 +1,4 @@
+import { calculateBasicSummary, getMassAccountingStatus } from './calculator';
 import { validateConfiguration } from './validator';
 import type { ValidationMessage } from './validator';
 import type { DroneConfiguration } from './types';
@@ -73,4 +74,15 @@ export function getConfigurationStatus(
         : 'valid';
 
   return { state, missing, messages };
+}
+
+/** Both views apply the same display rules. Keep raw estimates available for diagnostics. */
+export function getDisplayResults(configuration: DroneConfiguration) {
+  const status = getConfigurationStatus(configuration);
+  const summary = calculateBasicSummary(configuration);
+  const massAccounting = getMassAccountingStatus(configuration);
+  if (status.state === 'invalid' || status.missing.length || !massAccounting.complete) {
+    summary.estimatedFlightTimeMinutes = undefined;
+  }
+  return { status, summary, massAccounting };
 }

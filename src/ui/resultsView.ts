@@ -1,6 +1,5 @@
-import { calculateBasicSummary } from '../configurator/calculator';
 import { configuration } from '../configurator/configuration';
-import { getConfigurationStatus } from '../configurator/configurationStatus';
+import { getDisplayResults } from '../configurator/configurationStatus';
 import { getMissionRecommendations } from '../configurator/recommendations';
 import { missionOptions } from './appShell';
 
@@ -141,13 +140,12 @@ export function createResultsView(): ResultsView {
   };
 
   const update = (): void => {
-    const summary = calculateBasicSummary(configuration);
-    const status = getConfigurationStatus(configuration);
+    const { status, summary, massAccounting } = getDisplayResults(configuration);
     const complete = status.missing.length === 0;
 
     elements.mission.textContent = missionOptions.find((item) => item.id === configuration.mission)?.name ?? '--';
     elements.totalMass.textContent = complete && summary.totalMassKg !== undefined
-      ? `${summary.totalMassKg.toFixed(2)} kg`
+      ? `${summary.totalMassKg.toFixed(2)} kg${massAccounting.complete ? '' : ' (incomplete)'}`
       : '--';
     elements.averageCurrent.textContent = complete && summary.averageCurrentA !== undefined
       ? `${summary.averageCurrentA.toFixed(1)} A`
@@ -162,7 +160,7 @@ export function createResultsView(): ResultsView {
       ? `${summary.estimatedFlightTimeMinutes.toFixed(1)} min`
       : '--';
     elements.totalThrust.textContent = complete && summary.totalThrustKg !== undefined
-      ? `${summary.totalThrustKg.toFixed(2)} kg`
+      ? `${summary.totalThrustKg.toFixed(2)} kgf`
       : '--';
     elements.thrustToWeight.textContent = complete && summary.thrustToWeight !== undefined
       ? summary.thrustToWeight.toFixed(2)

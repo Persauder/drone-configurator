@@ -1,5 +1,5 @@
 import { resolvePropellerGuard } from '../data/propellerGuards';
-import { calculateCurrentAndPower, calculateRequiredVoltageRange, calculateThrustToWeight, calculateTotalMass } from './calculator';
+import { getMassAccountingStatus, missingPowerComponents, calculateCurrentAndPower, calculateRequiredVoltageRange, calculateThrustToWeight, calculateTotalMass } from './calculator';
 import { isCoaxialConcept } from './propulsionArchitecture';
 import type { DroneConfiguration } from './types';
 
@@ -22,7 +22,7 @@ export function validateFrameLimits(
 
   const messages: ValidationMessage[] = [];
 
-  if (configuration.payloadKg > frame.maxPayloadKg) {
+  if (configuration.payloadKg > frame.maxPayloadKg + 1e-9) {
     messages.push({
       level: 'error',
       code: 'frame-payload-exceeded',
@@ -51,11 +51,12 @@ export function validateFrameLimits(
 
   const totalMass = calculateTotalMass(configuration);
 
-  if (totalMass !== undefined && totalMass > frame.maxTakeoffWeightKg) {
+  if (totalMass !== undefined && totalMass > frame.maxTakeoffWeightKg + 1e-9) {
+    const qualifier = getMassAccountingStatus(configuration).complete ? '' : 'known subtotal ';
     messages.push({
       level: 'error',
       code: 'frame-mtow-exceeded',
-      message: `Maximum takeoff weight exceeded (${totalMass.toFixed(2)} kg / ${frame.maxTakeoffWeightKg.toFixed(2)} kg).`,
+      message: `Maximum takeoff weight exceeded (${qualifier}${totalMass.toFixed(2)} kg / ${frame.maxTakeoffWeightKg.toFixed(2)} kg).`,
     });
   }
 
@@ -120,14 +121,14 @@ export function validateCurrentRequirements(
     });
   }
 
-  const { totalMaxCurrent } = calculateCurrentAndPower(configuration);
-
-  if (battery && totalMaxCurrent !== undefined
-    && totalMaxCurrent > battery.maxContinuousCurrent) {
+  const { totalMaxCurrent, motorMaxCurrent } = calculateCurrentAndPower(configuration);
+  // Unknown accessory power must not suppress a definite overload from motors alone.
+  const current = totalMaxCurrent ?? motorMaxCurrent;
+  if (battery && current !== undefined && current > battery.maxContinuousCurrent) {
     messages.push({
       level: 'error',
       code: 'battery-continuous-current-too-low',
-      message: `Battery maximum continuous current is too low (${totalMaxCurrent.toFixed(1)} A required, ${battery.maxContinuousCurrent.toFixed(1)} A available).`,
+      message: `Battery maximum continuous current is too low (${totalMaxCurrent === undefined ? 'at least ' : ''}${current.toFixed(1)} A required, ${battery.maxContinuousCurrent.toFixed(1)} A available).`,
     });
   }
 
@@ -231,11 +232,25 @@ export function validateConfiguration(
   configuration: DroneConfiguration,
 ): ValidationMessage[] {
   if (isCoaxialConcept(configuration)) {
-    return [{
+    return [...validateFrameLimits(configuration), {
       level: 'warning',
       code: 'coaxial-concept-unavailable',
       message: 'Coaxial motor configuration is a conceptual visual configuration. Mass, thrust, thrust-to-weight, power, current, voltage, flight time and electrical compatibility are not calculated until supporting data exists.',
     }];
+  }
+  const missingMass = getMassAccountingStatus(configuration).missing;
+  const missingPower = missingPowerComponents(configuration);
+  const gaps: ValidationMessage[] = [];
+  if (missingMass.length || missingPower.length) {
+    const detail = [...new Set([...missingMass, ...missingPower])].map(name => {
+      const fields = [missingMass.includes(name) && 'mass', missingPower.includes(name) && 'power'];
+      return fields.filter(Boolean).join(' and ') + ' for ' + name;
+    }).join(', ');
+    gaps.push({
+      code: 'calculation-data-missing',
+      level: 'warning',
+      message: 'Flight time unavailable. Missing ' + detail + '.',
+    });
   }
   return [
     ...validateFrameLimits(configuration),
@@ -244,5 +259,6 @@ export function validateConfiguration(
     ...validateThrustToWeight(configuration),
     ...validatePropellerLoad(configuration),
     ...validateGuardedPropeller(configuration),
+    ...gaps,
   ];
 }

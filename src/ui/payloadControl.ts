@@ -138,10 +138,7 @@ export function createPayloadControl(
     if (document.activeElement !== numberInput) {
       numberInput.value = formatPayloadValue(model.value);
     }
-    const loadText = model.mode === 'liquid'
-      ? `Drone load: ${formatPercent(model.frameLoadPercent)}`
-      : `Load: ${formatPercent(model.frameLoadPercent)}`;
-    loadLabel.textContent = loadText;
+    loadLabel.textContent = `Payload: ${formatPercent(model.frameLoadPercent)}`;
     remainingLabel.textContent = formatRemaining(model);
     liquidMeta.hidden = model.mode !== 'liquid';
     if (model.mode === 'liquid') {

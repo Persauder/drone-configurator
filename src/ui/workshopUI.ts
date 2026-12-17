@@ -1,5 +1,4 @@
-import { calculateBasicSummary, getMassAccountingStatus } from '../configurator/calculator';
-import { getConfigurationStatus } from '../configurator/configurationStatus';
+import { getDisplayResults } from '../configurator/configurationStatus';
 import type { DroneConfiguration } from '../configurator/types';
 import { getMissionProfile } from '../configurator/missionProfiles';
 import {
@@ -95,6 +94,7 @@ export function createWorkshopUI(
         <div><dt>Propulsion</dt><dd id="workshop-propulsion-label">Standard single-motor</dd></div>
         <div><dt>Build progress</dt><dd id="workshop-progress-label">0 / 6</dd></div>
         <div><dt>Total mass</dt><dd id="workshop-mass">--</dd></div>
+        <div id="workshop-mtow-row" hidden><dt>Mass / MTOW</dt><dd id="workshop-mtow"></dd></div>
         <div><dt>Flight time</dt><dd id="workshop-flight-time">--</dd></div>
       </dl>
       <div class="workshop-progress-track" role="progressbar" aria-label="Build progress" aria-valuemin="0" aria-valuemax="6" aria-valuenow="0">
@@ -133,6 +133,9 @@ export function createWorkshopUI(
     <p class="workshop-hint">Click a ghost marker or component to configure it · Drag to orbit · Scroll to zoom</p>
   `;
 
+  const infoCard = root.querySelector<HTMLElement>('.workshop-info-card')!;
+  infoCard.style.maxHeight = 'calc(100% - 32px)';
+  infoCard.style.overflowY = 'auto';
   const missionTitle = root.querySelector<HTMLElement>('#workshop-mission-title')!;
   const missionName = root.querySelector<HTMLElement>('#workshop-mission-name')!;
   const frameName = root.querySelector<HTMLElement>('#workshop-frame-name')!;
@@ -141,6 +144,8 @@ export function createWorkshopUI(
   const progressFill = root.querySelector<HTMLElement>('#workshop-progress-fill')!;
   const progressTrack = root.querySelector<HTMLElement>('.workshop-progress-track')!;
   const mass = root.querySelector<HTMLElement>('#workshop-mass')!;
+  const mtowRow = root.querySelector<HTMLElement>('#workshop-mtow-row')!;
+  const mtow = root.querySelector<HTMLElement>('#workshop-mtow')!;
   const flightTime = root.querySelector<HTMLElement>('#workshop-flight-time')!;
   const payloadHost = root.querySelector<HTMLElement>('#workshop-payload-control')!;
   const statusLine = root.querySelector<HTMLElement>('#workshop-status-line')!;
@@ -200,9 +205,7 @@ export function createWorkshopUI(
     progressFill.style.width = `${selectedCount / COMPONENT_KEYS.length * 100}%`;
     progressTrack.setAttribute('aria-valuenow', String(selectedCount));
 
-    const summary = calculateBasicSummary(configuration);
-    const status = getConfigurationStatus(configuration);
-    const massAccounting = getMassAccountingStatus(configuration);
+    const { status, summary, massAccounting } = getDisplayResults(configuration);
     mass.textContent = configuration.frame && summary.totalMassKg !== undefined
       ? `${summary.totalMassKg.toFixed(2)} kg${massAccounting.complete ? '' : ' (incomplete)'}`
       : '--';
@@ -214,13 +217,33 @@ export function createWorkshopUI(
     flightTime.textContent = summary.estimatedFlightTimeMinutes !== undefined
       ? `${summary.estimatedFlightTimeMinutes.toFixed(1)} min`
       : '--';
-    statusLine.textContent = status.state === 'incomplete'
-      ? (configuration.frame
-        ? 'Assembly in progress — select the next available ghost component or open the catalogue.'
-        : 'Select the frame ghost or open the catalogue to install a frame.')
-      : status.state === 'valid'
-        ? 'Configuration complete and valid.'
-        : status.messages[0]?.message ?? 'Review the build configuration.';
+    const limit = configuration.frame?.maxTakeoffWeightKg;
+    mtowRow.style.display = configuration.frame && !status.missing.length ? 'flex' : 'none';
+    mtowRow.hidden = mtowRow.style.display === 'none';
+    const ratio = summary.totalMassKg !== undefined && limit && limit > 0
+      ? (100 * summary.totalMassKg / limit).toFixed(1) + '%' : undefined;
+    mtow.textContent = limit === undefined ? '' : ratio === undefined
+      ? `Unknown / ${limit} kg`
+      : `${massAccounting.complete ? '' : 'Subtotal '}${ratio} of ${limit} kg`;
+    const messages = status.messages
+      .filter(item => item.code !== 'frame-payload-exceeded' && item.code !== 'tank-capacity-exceeded')
+      .sort((a, b) => Number(b.level === 'error') - Number(a.level === 'error'));
+    statusLine.replaceChildren();
+    if (status.state === 'valid') {
+      statusLine.textContent = 'Configuration complete and valid.';
+    } else if (status.state === 'incomplete' && !configuration.frame) {
+      statusLine.textContent = 'Select the frame ghost or open the catalogue to install a frame.';
+    } else {
+      for (const item of messages) {
+        const row = document.createElement('span');
+        row.style.display = 'block';
+        row.style.marginBottom = '4px';
+        row.style.color = item.level === 'error' ? '#ffa6a1' : '#f1d594';
+        row.textContent = item.message;
+        statusLine.append(row);
+      }
+    }
+    statusLine.hidden = !statusLine.textContent;
 
     payloadControl.update(configuration);
 
