@@ -19,7 +19,7 @@ function payload(value) {
 }
 function status(expected) {
   check(text('validation-status') === expected, `status should be ${expected}`);
-  for (const state of ['valid', 'warning', 'invalid']) {
+  for (const state of ['valid', 'warning', 'invalid', 'incomplete']) {
     check(element('status-dot').classList.contains(state) === (state === expected.toLowerCase()),
       `status dot ${state}`);
   }
@@ -75,7 +75,9 @@ try {
   check(document.querySelector('#three-container canvas'), 'app initializes its canvas');
   check(element('rotor-count').disabled, 'rotor count initially disabled');
   check(text('estimated-flight-time') === '--', 'empty selection has no flight time');
-  status('Valid');
+  check(text('total-mass') === '--', 'empty selection has no partial mass');
+  status('Incomplete');
+  check(text('validation-messages').includes('Configuration incomplete'), 'empty selection lists missing components');
   const required = electronics.filter((item) => item.required);
   check(element('required-electronics-list').children.length === required.length, 'required electronics count');
   for (const item of required) check(text('required-electronics-list').includes(item.name), item.name);
@@ -136,6 +138,10 @@ try {
     check(configuration.electronics.filter((item) => item.id === checkbox.value).length === 1, 'no duplicate electronics');
     checkbox.click();
     check(!configuration.electronics.some((item) => item.id === checkbox.value), 'optional electronics removed');
+    if (checkbox.value === 'electronics-gimbal') {
+      const cameraCheckbox = checkboxes.find((item) => item.value === 'electronics-camera');
+      if (cameraCheckbox?.checked) cameraCheckbox.click();
+    }
     check(text('total-mass') === baseMass && text('average-power') === basePower, 'Summary restored on removal');
     check(required.every((item) => configuration.electronics.includes(item)), 'required electronics retained');
   }
@@ -161,9 +167,16 @@ try {
   status('Warning');
   check(text('thrust-performance') === 'Moderate', 'moderate performance label');
   check(document.querySelector('#validation-messages .warning'), 'warning message shown');
-  select('motor', 'motor-m3110');
+  const lidarControl = checkboxes.find((item) => item.value === 'electronics-lidar');
+  check(lidarControl, 'LiDAR optional control exists');
+  lidarControl.click();
+  select('propeller', 'propeller-p1860');
+  payload(3000);
   status('Warning');
   check(text('thrust-performance') === 'Very low', 'very low performance label');
+  lidarControl.click();
+  select('propeller', 'propeller-p1555');
+  payload(2000);
   select('motor', 'motor-m3508');
   payload(4000);
   status('Invalid');
@@ -249,6 +262,7 @@ try {
   select('mission', 'custom');
   select('frame', 'frame-aster-680');
   select('rotor-count', 4);
+  select('motor', 'motor-m3508');
   select('battery', 'battery-b6-10000');
   const deliveryOptions = selectOptions();
   for (const [grams, expectedStatus] of [[0, 'Valid'], [2000, 'Warning'], [4000, 'Invalid']]) {
@@ -294,6 +308,7 @@ try {
   check(recommendationItems().includes(deliveryAdvice.frame), 'Delivery low-payload frame advice shown');
   select('frame', 'frame-aster-960');
   select('rotor-count', 6);
+  select('propeller', 'propeller-p1555');
   select('motor', 'motor-m5010');
   select('esc', 'esc-v70');
   select('battery', 'battery-b12-16000');
@@ -366,15 +381,20 @@ try {
   select('battery', 'battery-b6-10000');
   check(!recommendationItems().includes(professionalAdvice.battery), 'higher-energy battery clears advice');
 
+  select('frame', 'frame-aster-960');
+  select('rotor-count', 6);
   select('motor', 'motor-m6215');
   select('propeller', 'propeller-p9045');
   select('esc', 'esc-v90');
-  select('battery', 'battery-b8-12000');
+  select('battery', 'battery-b12-16000');
   checkboxes.find((item) => item.value === 'electronics-lidar').click();
   status('Valid');
-  check(parseFloat(text('estimated-flight-time')) >= 15, 'suitable Professional flight endurance');
-  check(recommendationItems().length === 0 && element('mission-recommendations').hidden,
-    'suitable Professional configuration has no recommendations');
+  check(!recommendationItems().includes(professionalAdvice.equipment),
+    'LiDAR satisfies professional equipment advice');
+  check(recommendationItems().includes(professionalAdvice.endurance),
+    'allowed large configuration receives endurance advice');
+  check(recommendationItems().length === 1,
+    'only endurance advice remains for the allowed large configuration');
   payload(1000);
   check(recommendationItems().includes(professionalAdvice.endurance), 'payload change refreshes endurance advice');
   payload(30000);

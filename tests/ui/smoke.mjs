@@ -16,8 +16,22 @@ for (const [name, page] of [
   ['Aster 450 automatic selection animations', 'selection-animation.html'],
   ['Aster 450 modular propeller installation', 'propeller-selection.html'],
   ['Aster 450 modular ESC installation', 'esc-selection.html'],
+  ['Aster 450 modular battery installation', 'battery-selection.html'],
+  ['Aster 450 required electronics automation', 'required-electronics.html'],
+  ['Aster 450 optional RGB camera installation', 'camera-selection.html'],
+  ['Aster 450 optional gimbal and gimbal camera installation', 'gimbal-selection.html'],
+  ['Aster 450 shared flight demos for gimbal, thermal and LiDAR', 'flight-demos.html'],
+  ['Aster frame motor compatibility and dropdown filtering', 'motor-frame-compatibility.html'],
+  ['Aster 450 M2216/M2814/M3110 motor variants and propeller anchors', 'motor-variants.html'],
+  ['Aster 450 two- and three-blade propeller variants', 'propeller-variants.html'],
+  ['Aster 450 guarded propeller variants and compact guards', 'prop-guard.html'],
+  ['Aster 450 incomplete/valid/invalid configuration states', 'configuration-status.html'],
+  ['Aster 450 asset load failures, notices and retry', 'asset-errors.html'],
 ]) {
-test(`real browser: ${name}`, { timeout: ['assembly.html', 'selection-animation.html', 'propeller-selection.html', 'esc-selection.html'].includes(page) ? 90000 : 45000 }, async () => {
+const heavy = ['assembly.html', 'selection-animation.html', 'propeller-selection.html', 'esc-selection.html', 'battery-selection.html', 'required-electronics.html', 'camera-selection.html', 'gimbal-selection.html', 'flight-demos.html', 'motor-frame-compatibility.html', 'motor-variants.html', 'propeller-variants.html', 'prop-guard.html', 'configuration-status.html', 'asset-errors.html'].includes(page);
+const flight = page === 'flight-demos.html';
+const guard = page === 'prop-guard.html';
+test(`real browser: ${name}`, { timeout: flight ? 150000 : heavy ? 90000 : 45000 }, async () => {
   const candidates = process.env.CHROME_PATH ? [process.env.CHROME_PATH] : [
     'C:/Program Files/Google/Chrome/Application/chrome.exe',
     'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -44,10 +58,10 @@ test(`real browser: ${name}`, { timeout: ['assembly.html', 'selection-animation.
       '--enable-unsafe-swiftshader', '--window-size=1440,1100',
       '--run-all-compositor-stages-before-draw', '--disable-renderer-backgrounding',
       `--user-data-dir=${profile}`, '--dump-dom',
-      `--timeout=${['assembly.html', 'selection-animation.html', 'propeller-selection.html', 'esc-selection.html'].includes(page) ? 70000 : 15000}`,
-      `--virtual-time-budget=${page === 'assembly.html' ? 50000 : ['selection-animation.html', 'propeller-selection.html', 'esc-selection.html'].includes(page) ? 15000 : 5000}`,
+      `--timeout=${flight ? 120000 : heavy ? 70000 : 15000}`,
+      `--virtual-time-budget=${flight ? 90000 : guard ? 60000 : page === 'assembly.html' ? 50000 : ['gimbal-selection.html', 'motor-frame-compatibility.html', 'motor-variants.html', 'propeller-variants.html', 'asset-errors.html'].includes(page) ? 30000 : ['selection-animation.html', 'propeller-selection.html', 'esc-selection.html', 'battery-selection.html', 'required-electronics.html', 'camera-selection.html', 'configuration-status.html'].includes(page) ? 15000 : 5000}`,
       `http://127.0.0.1:${address.port}/tests/ui/${page}`,
-    ], { windowsHide: true, timeout: ['assembly.html', 'selection-animation.html', 'propeller-selection.html', 'esc-selection.html'].includes(page) ? 80000 : 30000, maxBuffer: 2 * 1024 * 1024 });
+    ], { windowsHide: true, timeout: flight ? 130000 : heavy ? 80000 : 30000, maxBuffer: 2 * 1024 * 1024 });
     const result = stdout.match(/<pre id="smoke-result">([\s\S]*?)<\/pre>/)?.[1];
     assert.ok(result?.startsWith('PASS:'), result ?? 'Browser did not return a smoke-test result.');
     console.log(result);
