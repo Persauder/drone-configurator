@@ -21,12 +21,13 @@ const bundle = await build({
   write: false,
 });
 const api = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const propellerById = (id) => api.propellers.find((item) => item.id === id);
 const base = {
   mission: 'custom',
   frame: api.frames[1],
   rotorCount: 4,
   motor: api.motors[3],
-  propeller: api.propellers[3],
+  propeller: propellerById('propeller-p1555'),
   esc: api.escs[1],
   battery: api.batteries[3],
   electronics: api.electronics.filter((item) => item.required),

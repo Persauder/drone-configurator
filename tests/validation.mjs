@@ -14,9 +14,10 @@ const bundle = await build({
   bundle: true, platform: 'node', format: 'esm', write: false,
 });
 const api = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const propellerById = (id) => api.propellers.find((item) => item.id === id);
 const base = {
   mission: 'custom', frame: api.frames[1], rotorCount: 4,
-  motor: api.motors[3], propeller: api.propellers[3], esc: api.escs[1],
+  motor: api.motors[3], propeller: propellerById('propeller-p1555'), esc: api.escs[1],
   battery: api.batteries[3], electronics: api.electronics.filter((item) => item.required), payloadKg: 0,
 };
 
@@ -31,7 +32,8 @@ for (const [name, validate, patch, code] of [
   ['MTOW exceeded', api.validateFrameLimits,
     { frame: { ...base.frame, maxTakeoffWeightKg: 3.67 } }, 'frame-mtow-exceeded'],
   ['propeller too large', api.validateFrameLimits,
-    { propeller: api.propellers[5] }, 'frame-propeller-diameter-exceeded'],
+    { frame: { ...base.frame, maxPropellerDiameterInch: 18 },
+      propeller: propellerById('propeller-p2480') }, 'frame-propeller-diameter-exceeded'],
   ['incompatible motor/ESC voltage', api.validateVoltageRequirements,
     { motor: api.motors[6], esc: api.escs[0] }, 'motor-esc-voltage-incompatible'],
   ['battery voltage too low', api.validateVoltageRequirements,
@@ -87,6 +89,20 @@ for (const [ratio, level, code] of [
       code ? [{ code, level }] : []);
   });
 }
+
+test('three-blade propellers add a conservative load warning, not a modelled electrical result', () => {
+  const propeller = api.propellers.find((item) => item.id === 'propeller-p8038-3');
+  assert.ok(propeller);
+  const configuration = { ...base, propeller };
+  const messages = api.validatePropellerLoad(configuration);
+  assert.deepEqual(messages.map(({ code, level }) => ({ code, level })), [
+    { code: 'propeller-three-blade-load', level: 'warning' },
+  ]);
+  assert.ok(messages[0].message.includes('motor and ESC load'));
+  assert.ok(api.validateConfiguration(configuration).some(
+    (item) => item.code === 'propeller-three-blade-load' && item.level === 'warning'));
+  assert.deepEqual(api.validatePropellerLoad({ ...configuration, propeller: base.propeller }), []);
+});
 
 test('empty and every partial selection calculate and validate without mutation or crashes', () => {
   const keys = ['frame', 'rotorCount', 'motor', 'propeller', 'esc', 'battery'];
