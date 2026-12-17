@@ -2,6 +2,10 @@ import { calculateBasicSummary, getMassAccountingStatus } from './calculator';
 import { validateConfiguration } from './validator';
 import type { ValidationMessage } from './validator';
 import type { DroneConfiguration } from './types';
+import {
+  resolveFrameLayoutProfileForConfiguration,
+  type FrameLayoutProfileOptions,
+} from './frameLayoutProfiles';
 
 export type ConfigurationState = 'incomplete' | 'valid' | 'warning' | 'invalid';
 
@@ -19,14 +23,14 @@ export interface ConfigurationStatus {
 const MISSING_SELECTIONS: ReadonlyArray<{
   key: string;
   phrase: string;
-  present: (configuration: DroneConfiguration) => boolean;
+  present: (configuration: DroneConfiguration, options?: FrameLayoutProfileOptions) => boolean;
 }> = [
   { key: 'frame', phrase: 'a frame', present: (configuration) => Boolean(configuration.frame) },
   {
     key: 'rotorCount',
     phrase: 'a rotor count',
-    present: (configuration) => configuration.frame === undefined
-      || (configuration.rotorCount !== undefined && Number.isInteger(configuration.rotorCount)),
+    present: (configuration, options) => configuration.frame === undefined
+      || resolveFrameLayoutProfileForConfiguration(configuration, options) !== undefined,
   },
   { key: 'motor', phrase: 'a motor', present: (configuration) => Boolean(configuration.motor) },
   { key: 'propeller', phrase: 'a propeller', present: (configuration) => Boolean(configuration.propeller) },
@@ -36,9 +40,10 @@ const MISSING_SELECTIONS: ReadonlyArray<{
 
 export function getMissingRequiredSelections(
   configuration: DroneConfiguration,
+  options?: FrameLayoutProfileOptions,
 ): MissingSelection[] {
   return MISSING_SELECTIONS
-    .filter((selection) => !selection.present(configuration))
+    .filter((selection) => !selection.present(configuration, options))
     .map(({ key, phrase }) => ({ key, phrase }));
 }
 
@@ -51,9 +56,10 @@ function formatSelectionList(items: readonly MissingSelection[]): string {
 
 export function getConfigurationStatus(
   configuration: DroneConfiguration,
+  options?: FrameLayoutProfileOptions,
 ): ConfigurationStatus {
-  const missing = getMissingRequiredSelections(configuration);
-  const messages = [...validateConfiguration(configuration)];
+  const missing = getMissingRequiredSelections(configuration, options);
+  const messages = [...validateConfiguration(configuration, options)];
 
   if (missing.length > 0) {
     messages.push({
@@ -77,10 +83,13 @@ export function getConfigurationStatus(
 }
 
 /** Both views apply the same display rules. Keep raw estimates available for diagnostics. */
-export function getDisplayResults(configuration: DroneConfiguration) {
-  const status = getConfigurationStatus(configuration);
-  const summary = calculateBasicSummary(configuration);
-  const massAccounting = getMassAccountingStatus(configuration);
+export function getDisplayResults(
+  configuration: DroneConfiguration,
+  options?: FrameLayoutProfileOptions,
+) {
+  const status = getConfigurationStatus(configuration, options);
+  const summary = calculateBasicSummary(configuration, options);
+  const massAccounting = getMassAccountingStatus(configuration, options);
   if (status.state === 'invalid' || status.missing.length || !massAccounting.complete) {
     summary.estimatedFlightTimeMinutes = undefined;
   }

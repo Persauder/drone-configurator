@@ -18,6 +18,7 @@ import {
   isImplementedFrame,
   isFrameAvailableForMission,
 } from '../configurator/missionProfiles';
+import { resolveFrameArmCounts } from '../configurator/frameLayoutProfiles';
 import { supportedMotorIdsForFrame } from '../configurator/motorCompatibility';
 import { isPropellerSupportedByFrame } from '../configurator/propellerCompatibility';
 import { batteries } from '../data/batteries';
@@ -197,7 +198,7 @@ export function createComponentControls(options: ComponentControlOptions): HTMLF
       }
       updateRotorCountOptions(
         rotorCountSelect,
-        configuration.frame?.allowedRotorCounts ?? [],
+        resolveFrameArmCounts(configuration.frame),
       );
       setSelectValue(
         rotorCountSelect,

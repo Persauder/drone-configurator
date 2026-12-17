@@ -6,6 +6,7 @@ import { frames } from '../data/frames';
 import { motors } from '../data/motors';
 import { propellers } from '../data/propellers';
 import { resolveRotorCount } from './frameSelection';
+import { resolveFrameArmCounts } from './frameLayoutProfiles';
 import { getMissionProfile, isImplementedFrame } from './missionProfiles';
 import { getAgriculturalModule } from '../data/agriculturalModules';
 import {
@@ -184,7 +185,7 @@ export function createConfigurationStore(
       return { ok: false, reason: 'Frame is not implemented yet.' };
     }
     const preservedRotorCount = configuration.rotorCount !== undefined
-      && frame.allowedRotorCounts.includes(configuration.rotorCount)
+      && resolveFrameArmCounts(frame).includes(configuration.rotorCount)
       ? configuration.rotorCount
       : resolveRotorCount(frame, undefined);
     const proposed: DroneConfiguration = {

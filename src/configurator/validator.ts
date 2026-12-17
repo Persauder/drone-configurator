@@ -1,6 +1,10 @@
 import { resolvePropellerGuard } from '../data/propellerGuards';
 import { getMassAccountingStatus, missingPowerComponents, calculateCurrentAndPower, calculateRequiredVoltageRange, calculateThrustToWeight, calculateTotalMass } from './calculator';
 import { isCoaxialConcept } from './propulsionArchitecture';
+import {
+  resolveFrameSpecificationForConfiguration,
+  type FrameLayoutProfileOptions,
+} from './frameLayoutProfiles';
 import type { DroneConfiguration } from './types';
 
 export type ValidationLevel = 'valid' | 'warning' | 'error';
@@ -13,20 +17,23 @@ export interface ValidationMessage {
 
 export function validateFrameLimits(
   configuration: DroneConfiguration,
+  options?: FrameLayoutProfileOptions,
 ): ValidationMessage[] {
-  const frame = configuration.frame;
-
-  if (!frame) {
+  if (!configuration.frame) {
+    return [];
+  }
+  const frameSpecification = resolveFrameSpecificationForConfiguration(configuration, options);
+  if (!frameSpecification) {
     return [];
   }
 
   const messages: ValidationMessage[] = [];
 
-  if (configuration.payloadKg > frame.maxPayloadKg + 1e-9) {
+  if (configuration.payloadKg > frameSpecification.maxPayloadKg + 1e-9) {
     messages.push({
       level: 'error',
       code: 'frame-payload-exceeded',
-      message: `Payload exceeds frame limit (${configuration.payloadKg.toFixed(2)} kg / ${frame.maxPayloadKg.toFixed(2)} kg).`,
+      message: `Payload exceeds frame limit (${configuration.payloadKg.toFixed(2)} kg / ${frameSpecification.maxPayloadKg.toFixed(2)} kg).`,
     });
   }
 
@@ -41,22 +48,22 @@ export function validateFrameLimits(
 
   const propeller = configuration.propeller;
 
-  if (propeller && propeller.diameterInch > frame.maxPropellerDiameterInch) {
+  if (propeller && propeller.diameterInch > frameSpecification.maxPropellerDiameterInch) {
     messages.push({
       level: 'error',
       code: 'frame-propeller-diameter-exceeded',
-      message: `Selected propeller is too large for this frame (${propeller.diameterInch}" selected, maximum ${frame.maxPropellerDiameterInch}").`,
+      message: `Selected propeller is too large for this frame (${propeller.diameterInch}" selected, maximum ${frameSpecification.maxPropellerDiameterInch}").`,
     });
   }
 
-  const totalMass = calculateTotalMass(configuration);
+  const totalMass = calculateTotalMass(configuration, options);
 
-  if (totalMass !== undefined && totalMass > frame.maxTakeoffWeightKg + 1e-9) {
-    const qualifier = getMassAccountingStatus(configuration).complete ? '' : 'known subtotal ';
+  if (totalMass !== undefined && totalMass > frameSpecification.maxTakeoffWeightKg + 1e-9) {
+    const qualifier = getMassAccountingStatus(configuration, options).complete ? '' : 'known subtotal ';
     messages.push({
       level: 'error',
       code: 'frame-mtow-exceeded',
-      message: `Maximum takeoff weight exceeded (${qualifier}${totalMass.toFixed(2)} kg / ${frame.maxTakeoffWeightKg.toFixed(2)} kg).`,
+      message: `Maximum takeoff weight exceeded (${qualifier}${totalMass.toFixed(2)} kg / ${frameSpecification.maxTakeoffWeightKg.toFixed(2)} kg).`,
     });
   }
 
@@ -107,6 +114,7 @@ export function validateVoltageRequirements(
 
 export function validateCurrentRequirements(
   configuration: DroneConfiguration,
+  options?: FrameLayoutProfileOptions,
 ): ValidationMessage[] {
   if (isCoaxialConcept(configuration)) return [];
   const messages: ValidationMessage[] = [];
@@ -121,7 +129,7 @@ export function validateCurrentRequirements(
     });
   }
 
-  const { totalMaxCurrent, motorMaxCurrent } = calculateCurrentAndPower(configuration);
+  const { totalMaxCurrent, motorMaxCurrent } = calculateCurrentAndPower(configuration, options);
   // Unknown accessory power must not suppress a definite overload from motors alone.
   const current = totalMaxCurrent ?? motorMaxCurrent;
   if (battery && current !== undefined && current > battery.maxContinuousCurrent) {
@@ -137,8 +145,9 @@ export function validateCurrentRequirements(
 
 export function validateThrustToWeight(
   configuration: DroneConfiguration,
+  options?: FrameLayoutProfileOptions,
 ): ValidationMessage[] {
-  const ratio = calculateThrustToWeight(configuration);
+  const ratio = calculateThrustToWeight(configuration, options);
 
   if (ratio === undefined) {
     return [];
@@ -230,15 +239,16 @@ export function validateGuardedPropeller(
 
 export function validateConfiguration(
   configuration: DroneConfiguration,
+  options?: FrameLayoutProfileOptions,
 ): ValidationMessage[] {
   if (isCoaxialConcept(configuration)) {
-    return [...validateFrameLimits(configuration), {
+    return [...validateFrameLimits(configuration, options), {
       level: 'warning',
       code: 'coaxial-concept-unavailable',
       message: 'Coaxial motor configuration is a conceptual visual configuration. Mass, thrust, thrust-to-weight, power, current, voltage, flight time and electrical compatibility are not calculated until supporting data exists.',
     }];
   }
-  const missingMass = getMassAccountingStatus(configuration).missing;
+  const missingMass = getMassAccountingStatus(configuration, options).missing;
   const missingPower = missingPowerComponents(configuration);
   const gaps: ValidationMessage[] = [];
   if (missingMass.length || missingPower.length) {
@@ -253,10 +263,10 @@ export function validateConfiguration(
     });
   }
   return [
-    ...validateFrameLimits(configuration),
+    ...validateFrameLimits(configuration, options),
     ...validateVoltageRequirements(configuration),
-    ...validateCurrentRequirements(configuration),
-    ...validateThrustToWeight(configuration),
+    ...validateCurrentRequirements(configuration, options),
+    ...validateThrustToWeight(configuration, options),
     ...validatePropellerLoad(configuration),
     ...validateGuardedPropeller(configuration),
     ...gaps,

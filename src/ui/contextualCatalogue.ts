@@ -19,7 +19,15 @@ import {
 } from '../configurator/missionProfiles';
 import { filterMotorsForFrame } from '../configurator/motorCompatibility';
 import { filterPropellersForFrame } from '../configurator/propellerCompatibility';
-import { getCoaxialConceptLabel } from '../configurator/propulsionArchitecture';
+import {
+  getCoaxialConceptLabel,
+  resolvePropulsionProfile,
+} from '../configurator/propulsionArchitecture';
+import {
+  getFrameLayoutProfilesForFrame,
+  resolveFrameArmCounts,
+  resolveFrameLayoutProfileForConfiguration,
+} from '../configurator/frameLayoutProfiles';
 import { filterEscsForFrame, orderEscsForCatalog } from '../configurator/escCompatibility';
 import { filterBatteriesForFrame, orderBatteriesForCatalog } from '../configurator/batteryCompatibility';
 import {
@@ -82,14 +90,30 @@ export function catalogueContext(
 }
 
 function specsForFrame(id: string): SpecRow[] {
-  const frame = frames.find((item) => item.id === id);
-  if (!frame) return [];
+  const profiles = getFrameLayoutProfilesForFrame(id);
+  if (profiles.length === 0) return [];
+  const joinDistinct = <T,>(
+    select: (profile: (typeof profiles)[number]) => T,
+    format: (value: T) => string,
+  ): string => [...new Set(profiles.map(select))].map(format).join(' / ');
   return [
-    { label: 'Mass', value: `${frame.weightKg.toFixed(2)} kg` },
-    { label: 'Max payload', value: `${frame.maxPayloadKg} kg` },
-    { label: 'Max takeoff weight', value: `${frame.maxTakeoffWeightKg} kg` },
-    { label: 'Max propeller', value: `${frame.maxPropellerDiameterInch}"` },
-    { label: 'Rotor layouts', value: frame.allowedRotorCounts.join(' / ') },
+    {
+      label: 'Mass',
+      value: `${joinDistinct((profile) => profile.frameMassKg, (value) => value.toFixed(2))} kg`,
+    },
+    {
+      label: 'Max payload',
+      value: `${joinDistinct((profile) => profile.maxPayloadKg, String)} kg`,
+    },
+    {
+      label: 'Max takeoff weight',
+      value: `${joinDistinct((profile) => profile.maxTakeoffWeightKg, String)} kg`,
+    },
+    {
+      label: 'Max propeller',
+      value: `${joinDistinct((profile) => profile.maxPropellerDiameterInch, String)}"`,
+    },
+    { label: 'Rotor layouts', value: profiles.map((profile) => profile.armCount).join(' / ') },
   ];
 }
 
@@ -346,33 +370,41 @@ function isCoaxialContext(context: DependencyContext): boolean {
 function buildRotorCategory(context: DependencyContext): CatalogueCategory {
   const options: CatalogueOption[] = [];
   const coaxial = isCoaxialContext(context);
-  const armCount = context.rotorCount !== undefined && context.frame
-    && context.frame.allowedRotorCounts.includes(context.rotorCount)
-    ? context.rotorCount : undefined;
+  const layoutProfile = resolveFrameLayoutProfileForConfiguration({
+    frame: context.frame,
+    rotorCount: context.rotorCount,
+  });
+  const armCount = layoutProfile?.armCount;
   if (context.frame) {
-    for (const count of context.frame.allowedRotorCounts) {
+    for (const count of resolveFrameArmCounts(context.frame)) {
       const availability = getOptionAvailability('rotorCount', String(count), context);
-      const coaxialOption = coaxial;
-      const coaxialLabel = getCoaxialConceptLabel(count);
+      const optionProfile = resolvePropulsionProfile({
+        frame: context.frame,
+        rotorCount: count,
+        motor: context.motor,
+      });
+      if (optionProfile.armCount === undefined) continue;
+      const coaxialOption = optionProfile.architecture === 'coaxial';
+      const coaxialLabel = getCoaxialConceptLabel(optionProfile.armCount);
       const quantity = coaxialOption
-        ? `${count} arms / ${count} motor blocks / ${count * 2} propellers (${coaxialLabel} concept)`
-        : count === 4
+        ? `${optionProfile.armCount} arms / ${optionProfile.motorBlockCount} motor blocks / ${optionProfile.propellerCount} propellers (${coaxialLabel} concept)`
+        : optionProfile.armCount === 4
           ? '4 motors / 4 propellers / 4 individual ESCs'
-          : `${count} motors / ${count} propellers / ${count} individual ESCs`;
+          : `${optionProfile.motorCount} motors / ${optionProfile.propellerCount} propellers / ${optionProfile.propellerCount} individual ESCs`;
       options.push(optionFromAvailability(
         String(count),
         coaxialOption ? `${count} arms — ${coaxialLabel} concept` : `${count} rotors`,
         coaxialOption ? [
-          { label: 'Arm positions', value: String(count) },
-          { label: 'Motor blocks', value: `${count} (1 coaxial motor module per arm)` },
-          { label: 'Propeller quantity', value: `${count * 2} (2 per arm)` },
-          { label: 'Represented rotors', value: String(count * 2) },
+          { label: 'Arm positions', value: String(optionProfile.armCount) },
+          { label: 'Motor blocks', value: `${optionProfile.motorBlockCount} (1 coaxial motor module per arm)` },
+          { label: 'Propeller quantity', value: `${optionProfile.propellerCount} (2 per arm)` },
+          { label: 'Represented rotors', value: String(optionProfile.representedRotorCount) },
           { label: 'Individual ESC quantity', value: 'Not specified (concept)' },
         ] : [
-          { label: 'Rotor positions', value: String(count) },
-          { label: 'Motor quantity', value: String(count) },
-          { label: 'Propeller quantity', value: String(count) },
-          { label: 'Individual ESC quantity', value: String(count) },
+          { label: 'Rotor positions', value: String(optionProfile.armCount) },
+          { label: 'Motor quantity', value: String(optionProfile.motorCount) },
+          { label: 'Propeller quantity', value: String(optionProfile.propellerCount) },
+          { label: 'Individual ESC quantity', value: String(optionProfile.armCount) },
         ],
         availability,
         quantity,
@@ -408,13 +440,20 @@ function buildPropulsionCategory(
   const installedName = id === 'motor' ? context.motor?.name
     : id === 'propeller' ? context.propeller?.name : context.esc?.name;
   const options: CatalogueOption[] = [];
-  const coaxial = isCoaxialContext(context);
-  const armCount = context.rotorCount !== undefined ? context.rotorCount : undefined;
+  const propulsionProfile = resolvePropulsionProfile({
+    frame: context.frame,
+    rotorCount: context.rotorCount,
+    motor: context.motor,
+  });
+  const coaxial = propulsionProfile.architecture === 'coaxial';
+  const armCount = propulsionProfile.armCount;
   // One motor block per arm for both standard and coaxial motors; coaxial
   // modules carry two propeller mounting points each.
-  const motorQty = armCount !== undefined ? String(armCount) : 'Rotor configuration required';
-  const propellerQty = coaxial && armCount !== undefined
-    ? `${armCount * 2} (2 per arm — coaxial concept)`
+  const motorQty = propulsionProfile.motorBlockCount !== undefined
+    ? String(propulsionProfile.motorBlockCount)
+    : 'Rotor configuration required';
+  const propellerQty = coaxial && propulsionProfile.propellerCount !== undefined
+    ? `${propulsionProfile.propellerCount} (2 per arm — coaxial concept)`
     : motorQty;
   if (id === 'motor') {
     const list = context.frame ? filterMotorsForFrame(context.frame.id, motors) : motors;
@@ -425,7 +464,11 @@ function buildPropulsionCategory(
       ));
     }
   } else if (id === 'propeller') {
-    const list = filterPropellersForFrame(context.frame?.id, propellers, context.rotorCount);
+    const list = filterPropellersForFrame(
+      context.frame?.id,
+      propellers,
+      propulsionProfile.armCount ?? context.rotorCount,
+    );
     for (const propeller of list) {
       const availability = getOptionAvailability('propeller', propeller.id, context);
       options.push(optionFromAvailability(
@@ -440,8 +483,8 @@ function buildPropulsionCategory(
         ? 'Not calculated (concept)'
         : esc.topology === '4in1'
           ? '1 central module'
-          : context.rotorCount !== undefined
-            ? `${calculateEscQuantity(esc, context.rotorCount)} individual units`
+          : armCount !== undefined
+            ? `${calculateEscQuantity(esc, armCount)} individual units`
             : 'Rotor configuration required';
       const availability = getOptionAvailability('esc', esc.id, context);
       options.push(optionFromAvailability(esc.id, esc.name, specsForEsc(esc.id), availability, quantity));

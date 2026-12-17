@@ -1,14 +1,16 @@
 import type { Frame } from './types';
+import { resolveFrameArmCounts } from './frameLayoutProfiles';
 
-/** Resolve layout compatibility from the selected frame's dataset entry. */
+/** Resolve layout compatibility from the selected frame's resolved layout profiles. */
 export function resolveRotorCount(
   frame: Frame | undefined,
   requested: number | undefined,
   autoSelectSingle = true,
 ): number | undefined {
   if (!frame) return undefined;
-  if (requested !== undefined && frame.allowedRotorCounts.includes(requested)) return requested;
-  return autoSelectSingle && frame.allowedRotorCounts.length === 1
-    ? frame.allowedRotorCounts[0]
+  const armCounts = resolveFrameArmCounts(frame);
+  if (requested !== undefined && armCounts.includes(requested)) return requested;
+  return autoSelectSingle && armCounts.length === 1
+    ? armCounts[0]
     : undefined;
 }

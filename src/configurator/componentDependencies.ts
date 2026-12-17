@@ -12,6 +12,10 @@ import { isEscSupportedByFrame } from './escCompatibility';
 import { isBatterySupportedByFrame } from './batteryCompatibility';
 import { getPropulsionArchitecture, VEGA_FRAME_ID } from './propulsionArchitecture';
 import {
+  resolveFrameArmCounts,
+  resolveFrameLayoutProfileForConfiguration,
+} from './frameLayoutProfiles';
+import {
   MULTISPECTRAL_CAMERA_ID,
   getMultispectralCameraUnavailableReason,
 } from './multispectralCamera';
@@ -290,13 +294,21 @@ export function contextFromConfiguration(
   };
 }
 
+function hasResolvedArmLayout(
+  frame: DependencyContext['frame'],
+  armCount: number | undefined,
+): boolean {
+  return Boolean(frame && resolveFrameLayoutProfileForConfiguration({
+    frame,
+    rotorCount: armCount,
+  }) !== undefined);
+}
+
 function isNodeInstalled(nodeId: string, context: DependencyContext): boolean {
   switch (nodeId) {
     case 'mission': return context.mission !== undefined;
     case 'frame': return context.frame !== undefined;
-    case 'rotorCount': return Boolean(context.frame && context.rotorCount !== undefined
-      && Number.isInteger(context.rotorCount)
-      && context.frame.allowedRotorCounts.includes(context.rotorCount));
+    case 'rotorCount': return hasResolvedArmLayout(context.frame, context.rotorCount);
     case 'motor': return context.motor !== undefined;
     case 'propeller': return context.propeller !== undefined;
     case 'esc': return context.esc !== undefined;
@@ -344,7 +356,8 @@ function isCategoryMissionAvailable(category: string, context: DependencyContext
 function installedIdForCategory(category: string, context: DependencyContext): string | undefined {
   switch (category) {
     case 'frame': return context.frame?.id;
-    case 'rotorCount': return context.rotorCount !== undefined ? String(context.rotorCount) : undefined;
+    case 'rotorCount': return hasResolvedArmLayout(context.frame, context.rotorCount)
+      ? String(context.rotorCount) : undefined;
     case 'motor': return context.motor?.id;
     case 'propeller': return context.propeller?.id;
     case 'esc': return context.esc?.id;
@@ -497,8 +510,8 @@ function optionCompatibility(
     }
     case 'rotorCount': {
       const count = Number(optionId);
-      if (!context.frame || !Number.isInteger(count)
-        || !context.frame.allowedRotorCounts.includes(count)) {
+      if (!context.frame || !Number.isInteger(count) || count <= 0
+        || !resolveFrameArmCounts(context.frame).includes(count)) {
         return { compatible: false, reason: 'Rotor count is not supported by the selected frame.' };
       }
       return { compatible: true };
@@ -767,8 +780,7 @@ export function reconcileConfiguration(
       }
     }
     if (next.rotorCount !== undefined) {
-      const valid = Boolean(next.frame && Number.isInteger(next.rotorCount)
-        && next.frame.allowedRotorCounts.includes(next.rotorCount));
+      const valid = hasResolvedArmLayout(next.frame, next.rotorCount);
       if (!valid) {
         const count = next.rotorCount;
         removed.push({
@@ -784,8 +796,7 @@ export function reconcileConfiguration(
     }
     if (next.motor) {
       const valid = Boolean(next.frame
-        && next.rotorCount !== undefined
-        && next.frame.allowedRotorCounts.includes(next.rotorCount)
+        && hasResolvedArmLayout(next.frame, next.rotorCount)
         && isMotorSupportedByFrame(next.frame.id, next.motor.id));
       if (!valid) {
         removed.push({
@@ -815,7 +826,8 @@ export function reconcileConfiguration(
       }
     }
     if (next.esc) {
-      const valid = Boolean(next.motor && next.rotorCount !== undefined && next.frame
+      const valid = Boolean(next.motor && next.frame
+        && hasResolvedArmLayout(next.frame, next.rotorCount)
         && isEscSupportedByFrame(next.frame.id, next.esc.id));
       if (!valid) {
         removed.push({

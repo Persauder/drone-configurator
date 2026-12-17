@@ -9,6 +9,10 @@ import {
   agriculturalModules,
   getAgriculturalModule,
 } from '../data/agriculturalModules';
+import {
+  resolveFrameLayoutProfileForConfiguration,
+  type FrameLayoutProfileOptions,
+} from './frameLayoutProfiles';
 
 export const AGRICULTURAL_MODULES_CATEGORY_ID = 'agricultural-modules';
 export const VEGA_AGRICULTURAL_FRAME_ID = 'frame-aster-680';
@@ -21,7 +25,8 @@ export interface AgriculturalPrerequisite {
 
 export interface AgriculturalCompatibilityContext {
   mission?: MissionType;
-  frame?: Pick<Frame, 'id' | 'name'>;
+  frame?: Pick<Frame, 'id' | 'name' | 'allowedRotorCounts'>;
+  /** Selection input representing the physical arm layout (4 or 6 arms). */
   rotorCount?: number;
   agriculturalModule?: AgriculturalModule;
 }
@@ -58,8 +63,19 @@ function isMissionAllowedForAgriculturalModules(mission: MissionType | undefined
   return mission === 'agriculture' || mission === 'custom';
 }
 
-function hasSelectedArmLayout(rotorCount: number | undefined): rotorCount is 4 | 6 {
-  return rotorCount === 4 || rotorCount === 6;
+function hasSelectedArmLayout(armCount: number | undefined): armCount is 4 | 6 {
+  return armCount === 4 || armCount === 6;
+}
+
+function resolveContextArmCount(
+  context: AgriculturalCompatibilityContext,
+  options?: FrameLayoutProfileOptions,
+): number | undefined {
+  if (!context.frame) return context.rotorCount;
+  return resolveFrameLayoutProfileForConfiguration({
+    frame: context.frame,
+    rotorCount: context.rotorCount,
+  }, options)?.armCount;
 }
 
 /**
@@ -69,6 +85,7 @@ function hasSelectedArmLayout(rotorCount: number | undefined): rotorCount is 4 |
  */
 export function getAgriculturalModulesCategoryAvailability(
   context: AgriculturalCompatibilityContext,
+  options?: FrameLayoutProfileOptions,
 ): AgriculturalAvailability {
   if (!context.mission) {
     return locked('Select a mission first.', [{ id: 'mission', label: 'Mission selection' }]);
@@ -85,7 +102,7 @@ export function getAgriculturalModulesCategoryAvailability(
       + 'Select Agriculture or Custom Build.',
     );
   }
-  if (!hasSelectedArmLayout(context.rotorCount)) {
+  if (!hasSelectedArmLayout(resolveContextArmCount(context, options))) {
     return locked(
       'Select a VEGA Quad (4 arms) or Hexa (6 arms) configuration first.',
       [{ id: 'rotorCount', label: 'Rotor configuration' }],
@@ -103,6 +120,7 @@ export function getAgriculturalModulesCategoryAvailability(
 export function getAgriculturalModuleOptionAvailability(
   module: AgriculturalModule,
   context: AgriculturalCompatibilityContext,
+  options?: FrameLayoutProfileOptions,
 ): AgriculturalAvailability {
   if (!context.mission) {
     return locked('Select a mission first.', [{ id: 'mission', label: 'Mission selection' }]);
@@ -119,14 +137,15 @@ export function getAgriculturalModuleOptionAvailability(
       + 'Agricultural Modules are available only under Agriculture and Custom Build.',
     );
   }
-  if (!hasSelectedArmLayout(context.rotorCount)) {
+  const armCount = resolveContextArmCount(context, options);
+  if (!hasSelectedArmLayout(armCount)) {
     return locked(
       'Select a VEGA Quad (4 arms) or Hexa (6 arms) configuration first.',
       [{ id: 'rotorCount', label: 'Rotor configuration' }],
     );
   }
-  if (!module.compatibleRotorCounts.includes(context.rotorCount)) {
-    const arms = context.rotorCount;
+  if (!module.compatibleRotorCounts.includes(armCount)) {
+    const arms = armCount;
     return unavailable(
       `${module.name} requires a VEGA Hexa (6-arm) configuration. `
       + `The selected VEGA ${arms === 4 ? 'Quad (4 arms)' : `${arms}-arm layout`} `
@@ -140,27 +159,30 @@ export function getAgriculturalModuleOptionAvailability(
 export function getAgriculturalModuleIncompatibilityReason(
   module: AgriculturalModule,
   context: AgriculturalCompatibilityContext,
+  options?: FrameLayoutProfileOptions,
 ): string | undefined {
-  const availability = getAgriculturalModuleOptionAvailability(module, context);
+  const availability = getAgriculturalModuleOptionAvailability(module, context, options);
   return availability.selectable ? undefined : (availability.reason ?? 'Incompatible configuration.');
 }
 
 export function canInstallAgriculturalModule(
   module: AgriculturalModule,
   configuration: Readonly<DroneConfiguration>,
+  options?: FrameLayoutProfileOptions,
 ): boolean {
   return getAgriculturalModuleOptionAvailability(module, {
     mission: configuration.mission,
     frame: configuration.frame,
     rotorCount: configuration.rotorCount,
-  }).selectable;
+  }, options).selectable;
 }
 
 export function getCompatibleAgriculturalModules(
   context: AgriculturalCompatibilityContext,
+  options?: FrameLayoutProfileOptions,
 ): AgriculturalModule[] {
   return agriculturalModules.filter((module) =>
-    getAgriculturalModuleOptionAvailability(module, context).selectable);
+    getAgriculturalModuleOptionAvailability(module, context, options).selectable);
 }
 
 export function isLiquidTankModule(
@@ -212,10 +234,10 @@ export function clampLiquidVolumeL(
   };
 }
 
-/** Drone loading percentage against the frame's payload capacity. */
+/** Drone loading percentage against the resolved frame payload capacity. */
 export function getFrameLoadPercent(
   payloadKg: number,
-  frame: Pick<Frame, 'maxPayloadKg'> | undefined,
+  frame: { readonly maxPayloadKg: number } | undefined,
 ): number | undefined {
   if (!frame || !Number.isFinite(frame.maxPayloadKg) || frame.maxPayloadKg <= 0) {
     return undefined;
@@ -237,7 +259,7 @@ export function getPayloadLoadBand(percent: number | undefined): PayloadLoadBand
 
 export function getRemainingPayloadKg(
   payloadKg: number,
-  frame: Pick<Frame, 'maxPayloadKg'> | undefined,
+  frame: { readonly maxPayloadKg: number } | undefined,
 ): number | undefined {
   if (!frame || !Number.isFinite(frame.maxPayloadKg)) return undefined;
   const payload = Number.isFinite(payloadKg) && payloadKg > 0 ? payloadKg : 0;

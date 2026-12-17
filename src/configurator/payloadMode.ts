@@ -1,4 +1,8 @@
 import type { DroneConfiguration } from './types';
+import {
+  resolveFrameSpecificationForConfiguration,
+  type FrameLayoutProfileOptions,
+} from './frameLayoutProfiles';
 import { WATER_KG_PER_LITRE } from '../data/agriculturalModules';
 import {
   clampLiquidVolumeL,
@@ -60,28 +64,29 @@ function formatMass(value: number): string {
  */
 export function buildPayloadControlModel(
   configuration: Readonly<DroneConfiguration>,
+  options?: FrameLayoutProfileOptions,
 ): PayloadControlModel {
-  const frame = configuration.frame;
+  const frameSpecification = resolveFrameSpecificationForConfiguration(configuration, options);
   const payloadKg = finiteNonNegative(configuration.payloadKg);
   const tank = configuration.agriculturalModule;
-  const frameLoadPercent = getFrameLoadPercent(payloadKg, frame);
+  const frameLoadPercent = getFrameLoadPercent(payloadKg, frameSpecification);
   const loadBand = getPayloadLoadBand(frameLoadPercent);
-  const remainingKg = getRemainingPayloadKg(payloadKg, frame);
+  const remainingKg = getRemainingPayloadKg(payloadKg, frameSpecification);
 
   if (tank && isLiquidTankModule(tank)) {
     const capacityL = tank.capacityL;
-    const disabled = !frame;
+    const disabled = !frameSpecification;
     const volumeL = payloadKg / WATER_KG_PER_LITRE;
     const clamped = clampLiquidVolumeL(payloadKg, tank);
     const sliderValue = Math.max(0, Math.min(capacityL, clamped.volumeL));
     const fillPercent = getTankFillPercent(payloadKg, tank);
     const overweight = payloadKg > capacityL + 1e-9;
-    const frameOverloaded = Boolean(frame && payloadKg > frame.maxPayloadKg + 1e-9);
+    const frameOverloaded = Boolean(frameSpecification && payloadKg > frameSpecification.maxPayloadKg + 1e-9);
     const error = overweight
       ? `Liquid volume cannot exceed the ${tank.name} capacity (${capacityL} L).`
-      : frameOverloaded && frame
-        ? `Payload exceeds frame limit (${payloadKg.toFixed(2)} kg / ${frame.maxPayloadKg.toFixed(2)} kg).`
-        : !frame
+      : frameOverloaded && frameSpecification
+        ? `Payload exceeds frame limit (${payloadKg.toFixed(2)} kg / ${frameSpecification.maxPayloadKg.toFixed(2)} kg).`
+        : !frameSpecification
           ? 'Select a frame first.'
           : undefined;
     return {
@@ -100,7 +105,7 @@ export function buildPayloadControlModel(
       loadBand,
       remainingKg,
       overloaded: overweight || frameOverloaded,
-      overloadKg: frameOverloaded && frame ? payloadKg - frame.maxPayloadKg : undefined,
+      overloadKg: frameOverloaded && frameSpecification ? payloadKg - frameSpecification.maxPayloadKg : undefined,
       error,
       tankId: tank.id,
       tankName: tank.name,
@@ -112,16 +117,16 @@ export function buildPayloadControlModel(
     };
   }
 
-  const hasFrame = Boolean(frame);
-  const max = hasFrame && frame ? frame.maxPayloadKg : 0;
+  const hasFrame = Boolean(frameSpecification);
+  const max = hasFrame && frameSpecification ? frameSpecification.maxPayloadKg : 0;
   const disabled = !hasFrame;
   const sliderValue = max > 0 ? Math.min(payloadKg, max) : 0;
-  const overloaded = Boolean(frame && payloadKg > frame.maxPayloadKg + 1e-9);
-  const overloadKg = overloaded && frame ? payloadKg - frame.maxPayloadKg : undefined;
-  const error = !frame
+  const overloaded = Boolean(frameSpecification && payloadKg > frameSpecification.maxPayloadKg + 1e-9);
+  const overloadKg = overloaded && frameSpecification ? payloadKg - frameSpecification.maxPayloadKg : undefined;
+  const error = !frameSpecification
     ? 'Select a frame first.'
-    : overloaded && frame
-      ? `Payload exceeds frame limit (${payloadKg.toFixed(2)} kg / ${frame.maxPayloadKg.toFixed(2)} kg).`
+    : overloaded && frameSpecification
+      ? `Payload exceeds frame limit (${payloadKg.toFixed(2)} kg / ${frameSpecification.maxPayloadKg.toFixed(2)} kg).`
       : undefined;
   return {
     mode: 'standard',

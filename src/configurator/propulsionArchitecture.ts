@@ -1,6 +1,35 @@
 import type { DroneConfiguration, PropulsionArchitecture } from './types';
+import {
+  resolveFrameLayoutProfileForConfiguration,
+  type FrameLayoutProfile,
+  type FrameLayoutProfileOptions,
+  type FrameLayoutSelection,
+} from './frameLayoutProfiles';
 
 export const VEGA_FRAME_ID = 'frame-aster-680';
+
+export type PropulsionSelection = FrameLayoutSelection & {
+  readonly motor?: DroneConfiguration['motor'];
+};
+
+/**
+ * Resolved propulsion configuration profile.
+ *
+ * Physical arm count, motor-block count and represented rotor/propeller count
+ * are kept distinct. Coaxial motors automatically select the coaxial
+ * architecture but do not acquire fabricated mass or performance coefficients;
+ * validated performance data is explicitly reported as unavailable.
+ */
+export interface PropulsionProfile {
+  readonly frameLayout?: FrameLayoutProfile;
+  readonly architecture: PropulsionArchitecture;
+  readonly armCount?: number;
+  readonly motorBlockCount?: number;
+  readonly motorCount?: number;
+  readonly representedRotorCount?: number;
+  readonly propellerCount?: number;
+  readonly validatedPerformanceDataAvailable: boolean;
+}
 
 /**
  * Coaxial arrangement is determined by the selected motor type. Selecting an
@@ -9,32 +38,74 @@ export const VEGA_FRAME_ID = 'frame-aster-680';
  * mounts automatically. There is no separate architecture modification step.
  */
 export function getPropulsionArchitecture(
-  configuration: Readonly<DroneConfiguration>,
+  configuration: Readonly<Pick<DroneConfiguration, 'motor'>>,
 ): PropulsionArchitecture {
   return configuration.motor?.coaxial === true ? 'coaxial' : 'standard';
 }
 
-export function isCoaxialConcept(configuration: Readonly<DroneConfiguration>): boolean {
+export function isCoaxialConcept(
+  configuration: Readonly<Pick<DroneConfiguration, 'motor'>>,
+): boolean {
   return getPropulsionArchitecture(configuration) === 'coaxial';
 }
 
-/** Arm/layout count: VEGA uses rotorCount 4 or 6 for active arms. */
-export function getArmCount(configuration: Readonly<DroneConfiguration>): number | undefined {
-  const count = configuration.rotorCount;
-  return count !== undefined && Number.isInteger(count) && count > 0 ? count : undefined;
+function validArmCount(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
+/**
+ * Resolve the combined frame-layout and propulsion profile for a configuration.
+ *
+ * With a selected frame, the physical arm layout must resolve through the
+ * centralized frame-layout profile resolver (so Core, invalid arm counts and
+ * unknown layouts produce no fabricated counts). Frame-less synthetic
+ * configurations retain the legacy positive-integer rotorCount behavior used by
+ * dimension-only electrical checks.
+ */
+export function resolvePropulsionProfile(
+  configuration: Readonly<PropulsionSelection>,
+  options?: FrameLayoutProfileOptions,
+): PropulsionProfile {
+  const architecture = getPropulsionArchitecture(configuration);
+  const coaxial = architecture === 'coaxial';
+  const frameLayout = resolveFrameLayoutProfileForConfiguration(configuration, options);
+  const armCount = configuration.frame
+    ? frameLayout?.armCount
+    : validArmCount(configuration.rotorCount);
+  const representedRotorCount = armCount === undefined
+    ? undefined
+    : coaxial ? armCount * 2 : armCount;
+  return {
+    frameLayout,
+    architecture,
+    armCount,
+    motorBlockCount: armCount,
+    motorCount: armCount,
+    representedRotorCount,
+    propellerCount: representedRotorCount,
+    validatedPerformanceDataAvailable: !coaxial,
+  };
+}
+
+/** Arm/layout count: VEGA uses arm counts 4 or 6 for active physical arms. */
+export function getArmCount(
+  configuration: Readonly<PropulsionSelection>,
+  options?: FrameLayoutProfileOptions,
+): number | undefined {
+  return resolvePropulsionProfile(configuration, options).armCount;
 }
 
 /** Total represented rotors: 4/6 standard, 8/12 for coaxial motors. */
 export function getRepresentedRotorCount(
-  configuration: Readonly<DroneConfiguration>,
+  configuration: Readonly<PropulsionSelection>,
+  options?: FrameLayoutProfileOptions,
 ): number | undefined {
-  const arms = getArmCount(configuration);
-  if (arms === undefined) return undefined;
-  return isCoaxialConcept(configuration) ? arms * 2 : arms;
+  return resolvePropulsionProfile(configuration, options).representedRotorCount;
 }
 
 export function getPropulsionQuantities(
-  configuration: Readonly<DroneConfiguration>,
+  configuration: Readonly<PropulsionSelection>,
+  options?: FrameLayoutProfileOptions,
 ): {
   armCount?: number;
   motorBlockCount?: number;
@@ -42,23 +113,23 @@ export function getPropulsionQuantities(
   propellerCount?: number;
   representedRotorCount?: number;
 } {
-  const armCount = getArmCount(configuration);
-  const coaxial = isCoaxialConcept(configuration);
-  const representedRotorCount = coaxial && armCount !== undefined ? armCount * 2 : armCount;
+  const profile = resolvePropulsionProfile(configuration, options);
   return {
-    armCount,
-    motorBlockCount: armCount,
-    motorCount: armCount,
-    representedRotorCount,
-    propellerCount: representedRotorCount,
+    armCount: profile.armCount,
+    motorBlockCount: profile.motorBlockCount,
+    motorCount: profile.motorCount,
+    representedRotorCount: profile.representedRotorCount,
+    propellerCount: profile.propellerCount,
   };
 }
 
 export function getPropulsionConfigurationLabel(
-  configuration: Readonly<DroneConfiguration>,
+  configuration: Readonly<PropulsionSelection>,
+  options?: FrameLayoutProfileOptions,
 ): string {
-  const arms = getArmCount(configuration);
-  if (isCoaxialConcept(configuration)) {
+  const profile = resolvePropulsionProfile(configuration, options);
+  const arms = profile.armCount;
+  if (profile.architecture === 'coaxial') {
     if (arms === 4) return 'Coaxial X8 concept — 4 arms / 4 motor blocks / 8 propellers';
     if (arms === 6) return 'Coaxial X12 concept — 6 arms / 6 motor blocks / 12 propellers';
     return 'Coaxial motor concept — select arm configuration';

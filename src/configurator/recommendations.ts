@@ -1,5 +1,10 @@
 import { calculateBatteryEnergyWh, calculateEstimatedFlightTimeMinutes, calculateThrustToWeight, calculateTotalMass } from './calculator';
-import { isCoaxialConcept } from './propulsionArchitecture';
+import { isCoaxialConcept, resolvePropulsionProfile } from './propulsionArchitecture';
+import {
+  resolveFrameArmCounts,
+  resolveFrameSpecificationForConfiguration,
+  type FrameLayoutProfileOptions,
+} from './frameLayoutProfiles';
 import type { DroneConfiguration } from './types';
 import { validateConfiguration } from './validator';
 
@@ -28,18 +33,20 @@ function hasBatteryIssue(issues: ReadonlySet<string>): boolean {
 function getAgricultureRecommendations(
   configuration: Readonly<DroneConfiguration>,
   issues: ReadonlySet<string>,
+  options?: FrameLayoutProfileOptions,
 ): MissionRecommendation[] {
   const recommendations: MissionRecommendation[] = [];
-  const { frame } = configuration;
+  const frameSpecification = resolveFrameSpecificationForConfiguration(configuration, options);
+  const armCounts = resolveFrameArmCounts(configuration.frame, options);
 
-  if (frame && frame.maxPayloadKg < AGRICULTURE_PAYLOAD_CAPACITY_KG && !issues.has('frame-payload-exceeded')) {
+  if (frameSpecification && frameSpecification.maxPayloadKg < AGRICULTURE_PAYLOAD_CAPACITY_KG && !issues.has('frame-payload-exceeded')) {
     recommendations.push({
       level: 'recommended',
       message: 'Consider a frame with higher payload capacity for agricultural use.',
     });
   }
 
-  if (frame?.allowedRotorCounts.some((count) => count === 6 || count === 8)
+  if (armCounts.some((count) => count === 6 || count === 8)
     && !issues.has('thrust-to-weight-insufficient')) {
     recommendations.push({
       level: 'info',
@@ -61,28 +68,31 @@ function getAgricultureRecommendations(
 function getDeliveryRecommendations(
   configuration: Readonly<DroneConfiguration>,
   issues: ReadonlySet<string>,
+  options?: FrameLayoutProfileOptions,
 ): MissionRecommendation[] {
   const recommendations: MissionRecommendation[] = [];
-  const { frame } = configuration;
+  const frameSpecification = resolveFrameSpecificationForConfiguration(configuration, options);
+  const armCounts = resolveFrameArmCounts(configuration.frame, options);
+  const propulsionProfile = resolvePropulsionProfile(configuration, options);
 
-  if (frame) {
-    if (frame.maxPayloadKg < DELIVERY_PAYLOAD_CAPACITY_KG && !issues.has('frame-payload-exceeded')) {
+  if (frameSpecification) {
+    if (frameSpecification.maxPayloadKg < DELIVERY_PAYLOAD_CAPACITY_KG && !issues.has('frame-payload-exceeded')) {
       recommendations.push({
         level: 'recommended',
         message: 'Consider a frame with higher payload capacity for delivery missions.',
       });
     }
 
-    if (configuration.payloadKg > frame.maxPayloadKg * DELIVERY_PAYLOAD_RESERVE_RATIO
-      && !issues.has('frame-payload-exceeded') && frame.maxPayloadKg >= DELIVERY_PAYLOAD_CAPACITY_KG) {
+    if (configuration.payloadKg > frameSpecification.maxPayloadKg * DELIVERY_PAYLOAD_RESERVE_RATIO
+      && !issues.has('frame-payload-exceeded') && frameSpecification.maxPayloadKg >= DELIVERY_PAYLOAD_CAPACITY_KG) {
       recommendations.push({
         level: 'recommended',
         message: 'Consider more payload capacity for a larger delivery reserve.',
       });
     }
 
-    const totalMass = calculateTotalMass(configuration);
-    if (totalMass !== undefined && totalMass > frame.maxTakeoffWeightKg * DELIVERY_MTOW_RESERVE_RATIO
+    const totalMass = calculateTotalMass(configuration, options);
+    if (totalMass !== undefined && totalMass > frameSpecification.maxTakeoffWeightKg * DELIVERY_MTOW_RESERVE_RATIO
       && !issues.has('frame-mtow-exceeded')) {
       recommendations.push({
         level: 'recommended',
@@ -99,7 +109,7 @@ function getDeliveryRecommendations(
     });
   }
 
-  const thrustToWeight = calculateThrustToWeight(configuration);
+  const thrustToWeight = calculateThrustToWeight(configuration, options);
   if (thrustToWeight !== undefined && thrustToWeight < DELIVERY_THRUST_TO_WEIGHT
     && !['thrust-to-weight-insufficient', 'thrust-reserve-very-low', 'thrust-reserve-moderate'].some((code) => issues.has(code))) {
     recommendations.push({
@@ -108,7 +118,7 @@ function getDeliveryRecommendations(
     });
   }
 
-  if (configuration.rotorCount === 4 && frame?.allowedRotorCounts.some((count) => count === 6 || count === 8)
+  if (propulsionProfile.armCount === 4 && armCounts.some((count) => count === 6 || count === 8)
     && !issues.has('thrust-to-weight-insufficient')) {
     recommendations.push({
       level: 'info',
@@ -122,6 +132,7 @@ function getDeliveryRecommendations(
 function getProfessionalRecommendations(
   configuration: Readonly<DroneConfiguration>,
   issues: ReadonlySet<string>,
+  options?: FrameLayoutProfileOptions,
 ): MissionRecommendation[] {
   const recommendations: MissionRecommendation[] = [];
   const optionalIds = new Set(configuration.electronics.filter((item) => !item.required).map((item) => item.id));
@@ -142,7 +153,7 @@ function getProfessionalRecommendations(
 
   const batteryEnergyWh = calculateBatteryEnergyWh(configuration);
   const lowBatteryEnergy = batteryEnergyWh !== undefined && batteryEnergyWh < PROFESSIONAL_BATTERY_ENERGY_WH;
-  const flightTimeMinutes = calculateEstimatedFlightTimeMinutes(configuration);
+  const flightTimeMinutes = calculateEstimatedFlightTimeMinutes(configuration, options);
   if (flightTimeMinutes !== undefined && flightTimeMinutes < PROFESSIONAL_FLIGHT_TIME_MINUTES
     && !lowBatteryEnergy && !hasBatteryIssue(issues)) {
     recommendations.push({
@@ -163,17 +174,18 @@ function getProfessionalRecommendations(
 
 export function getMissionRecommendations(
   configuration: Readonly<DroneConfiguration>,
+  options?: FrameLayoutProfileOptions,
 ): MissionRecommendation[] {
   // Coaxial concept has no validated propulsion data; give no advice claims.
   if (isCoaxialConcept(configuration)) return [];
   // Technical messages take priority only over related advice, not the whole mission panel.
   if (configuration.mission === 'custom') return [];
-  const issues = new Set(validateConfiguration(configuration).map((item) => item.code));
+  const issues = new Set(validateConfiguration(configuration, options).map((item) => item.code));
   let recommendations: MissionRecommendation[];
   switch (configuration.mission) {
-    case 'agriculture': recommendations = getAgricultureRecommendations(configuration, issues); break;
-    case 'delivery': recommendations = getDeliveryRecommendations(configuration, issues); break;
-    case 'professional': recommendations = getProfessionalRecommendations(configuration, issues); break;
+    case 'agriculture': recommendations = getAgricultureRecommendations(configuration, issues, options); break;
+    case 'delivery': recommendations = getDeliveryRecommendations(configuration, issues, options); break;
+    case 'professional': recommendations = getProfessionalRecommendations(configuration, issues, options); break;
     default: return [];
   }
   const seen = new Set<string>();

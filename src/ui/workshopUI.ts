@@ -1,5 +1,9 @@
 import { getDisplayResults } from '../configurator/configurationStatus';
 import type { DroneConfiguration } from '../configurator/types';
+import {
+  resolveFrameLayoutProfileForConfiguration,
+  resolveFrameSpecificationForConfiguration,
+} from '../configurator/frameLayoutProfiles';
 import { getMissionProfile } from '../configurator/missionProfiles';
 import {
   getPropulsionArchitecture,
@@ -61,8 +65,7 @@ const COMPONENT_KEYS = ['frame', 'rotorCount', 'motor', 'propeller', 'esc', 'bat
 function presentKey(configuration: Readonly<DroneConfiguration>, key: string): boolean {
   switch (key) {
     case 'frame': return Boolean(configuration.frame);
-    case 'rotorCount': return configuration.rotorCount !== undefined
-      && Number.isInteger(configuration.rotorCount);
+    case 'rotorCount': return resolveFrameLayoutProfileForConfiguration(configuration) !== undefined;
     case 'motor': return Boolean(configuration.motor);
     case 'propeller': return Boolean(configuration.propeller);
     case 'esc': return Boolean(configuration.esc);
@@ -217,7 +220,7 @@ export function createWorkshopUI(
     flightTime.textContent = summary.estimatedFlightTimeMinutes !== undefined
       ? `${summary.estimatedFlightTimeMinutes.toFixed(1)} min`
       : '--';
-    const limit = configuration.frame?.maxTakeoffWeightKg;
+    const limit = resolveFrameSpecificationForConfiguration(configuration)?.maxTakeoffWeightKg;
     mtowRow.style.display = configuration.frame && !status.missing.length ? 'flex' : 'none';
     mtowRow.hidden = mtowRow.style.display === 'none';
     const ratio = summary.totalMassKg !== undefined && limit && limit > 0
