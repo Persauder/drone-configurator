@@ -1,48 +1,89 @@
 import * as THREE from 'three';
-import { createOrbitControls } from './controls';
 import { createDroneModel } from './droneModel';
-import { loadDroneModel, loadGltfAsset } from './modelLoader';
+import { loadDroneModel } from './modelLoader';
+import { createSceneEnvironment } from './scene/createSceneEnvironment';
+import { frameCameraToBounds } from './scene/cameraFraming';
+import { createMotionAssets } from './scene/motionAssets';
+import { disposeProceduralObject } from './utils/sceneObjects';
 import { resolveFrameModel } from './frameModels';
-import { resolveMotorModel } from './motorModels';
-import { resolveEscModel } from './escModels';
-import { resolveBatteryModel } from './batteryModels';
-import { ASTER_PROPELLER_HANDEDNESS, PROPELLER_CAP_PATH, resolvePropellerModel } from './propellerModels';
-import { resolveAssemblyModel } from './assemblyModels';
-import { prepareFrameAssembly, prepareEscInstallation, prepareBatteryInstallation, prepareMotorInstallation, preparePropellerInstallation } from './selectionAnimations';
+import { resolveMotorAsset } from './motorModels';
+import { LIDAR_CATALOG_ID, THERMAL_CAMERA_CATALOG_ID } from './flightDemos';
+import {
+  beginAssetLoad,
+  clearAllAssetFailures,
+  failAssetLoad,
+  finishAssetLoad,
+} from './assetStatus';
+import type { FlightDemoState } from './flightDemos';
+import { resolvePropeller } from '../data/propellers';
+import { createFlightDemoBridge } from './demos/flightDemoBridge';
+import { createCameraPreviewController } from './demos/cameraPreviewController';
+import { resolveOpticalAnchor } from './demos/opticalAnchor';
+import { createVegaFieldDemoController } from './demos/vegaFieldRecognitionDemo';
+import type {
+  VegaFieldDemoAvailability,
+  VegaFieldDemoController,
+  VegaFieldDemoState,
+} from './demos/vegaFieldRecognitionDemo';
+import { createMultispectralDemoController } from './demos/multispectralDemoController';
+import type {
+  MultispectralDemoController,
+  MultispectralDemoState,
+} from './demos/multispectralDemoController';
+import {
+  MULTISPECTRAL_CAMERA_ID,
+  isMultispectralCameraId,
+} from '../configurator/multispectralCamera';
+import {
+  createVegaMultispectralSensorExtension,
+  type VegaMultispectralSensorExtension,
+} from './vegaMultispectralSensor';
+import type { MultispectralCameraMode } from './demos/multispectralDemoData';
+import { createAssemblyController } from './scene/assemblyController';
+import type { AssemblyController, AssemblyStatus } from './scene/assemblyController';
+import { createRequiredElectronicsController } from './components/requiredElectronicsController';
+import { createVegaInternalsController } from './components/vegaInternalsController';
+import type { VegaInternalsController } from './components/vegaInternalsController';
+import { createEscController } from './components/escController';
+import type { EscController } from './components/escController';
+import { createBatteryController } from './components/batteryController';
+import type { BatteryController } from './components/batteryController';
+import { createFrontPayloadController } from './components/frontPayloadController';
+import type { FrontPayloadController } from './components/frontPayloadController';
+import { createAgriculturalTankController } from './components/agriculturalTankController';
+import type { AgriculturalTankController } from './components/agriculturalTankController';
+import { getAgriculturalTankAsset } from './agriculturalModels';
+import { createMotorController } from './components/motorController';
+import type { MotorController } from './components/motorController';
+import { createPropellerController } from './components/propellerController';
+import type { PropellerController } from './components/propellerController';
+import { createPropGuardController } from './components/propGuardController';
+import type { PropGuardController } from './components/propGuardController';
+import { prepareFrameAssembly } from './selectionAnimations';
 import type { SelectionPlayback } from './selectionAnimations';
+import {
+  createVegaFrameController,
+  vegaStateForRotorCount,
+} from './scene/vegaFrameController';
+import type { VegaFrameController } from './scene/vegaFrameController';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import type { PropulsionArchitecture } from '../configurator/types';
 
-export type AssemblyStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'complete' | 'error';
+const VEGA_FRAME_ID = 'frame-aster-680';
+const VEGA_MODEL_KEY = '__vega_modular_assembly__';
+
+export type { AssemblyStatus } from './scene/assemblyController';
 
 export function initializeScene(container: HTMLElement, initialRotorCount?: number, initialFrameId?: string) {
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0b1018);
-  scene.fog = new THREE.Fog(0x0b1018, 10, 24);
+  const { scene, camera, renderer, controls, grid } = createSceneEnvironment(container);
+  const cameraPreview = createCameraPreviewController(container, renderer, scene);
 
-  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
-  camera.position.set(4.5, 3.4, 5.5);
-
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  container.appendChild(renderer.domElement);
-
-  scene.add(new THREE.HemisphereLight(0xbfd8ff, 0x202735, 1.8));
-
-  const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
-  keyLight.position.set(4, 7, 3);
-  keyLight.castShadow = true;
-  scene.add(keyLight);
-
-  const grid = new THREE.GridHelper(12, 24, 0x3c82f6, 0x263140);
-  grid.position.y = -0.51;
-  scene.add(grid);
-
-  const controls = createOrbitControls(camera, renderer);
   let modelBounds: THREE.Box3 | undefined;
   let currentFrame: THREE.Group | undefined;
+  let frameVisible = true;
+  let autoFrameOnResize = true;
+  let cameraBounds: THREE.Box3 | undefined;
+  const frameUpdateListeners = new Set<(deltaSeconds: number) => void>();
   let currentIsFallback = false;
   let requestVersion = 0;
   let requestedModelPath: string | undefined;
@@ -52,516 +93,653 @@ export function initializeScene(container: HTMLElement, initialRotorCount?: numb
   const escCache = new Map<string, Promise<THREE.Group>>();
   const batteryCache = new Map<string, Promise<THREE.Group>>();
   const propellerCache = new Map<string, Promise<THREE.Group>>();
+  const propGuardCache = new Map<string, Promise<THREE.Group>>();
   const assemblyCache = new Map<string, Promise<GLTF>>();
-  let selectedMotorId: string | undefined;
-  let selectedEscId: string | undefined;
-  let selectedBatteryId: string | undefined;
-  let selectedPropellerId: string | undefined;
+  const batteryMotionCache = new Map<string, Promise<GLTF>>();
+  const cameraCache = new Map<string, Promise<THREE.Group>>();
+  const gimbalCache = new Map<string, Promise<THREE.Group>>();
+  const tankCache = new Map<string, Promise<THREE.Group>>();
+  let selectedLiDARId: string | undefined;
+  let selectedThermalCameraId: string | undefined;
+  let selectedMultispectralCameraId: string | undefined;
+  let selectedAgriculturalModuleId: string | undefined;
   let currentFrameId: string | undefined;
   let currentRotorCount: number | undefined;
+  let currentPropulsionArchitecture: PropulsionArchitecture = 'standard';
   let loadedFrameId: string | undefined;
   let loadedRotorCount: number | undefined;
-  let motorVersion = 0;
-  let motorReady: Promise<void> = Promise.resolve();
-  let escReady: Promise<void> = Promise.resolve();
-  let batteryReady: Promise<void> = Promise.resolve();
-  let propellerReady: Promise<void> = Promise.resolve();
-  let mountedMotors: THREE.Group[] = [];
-  let mountedEscs: THREE.Group[] = [];
-  let mountedBatteries: THREE.Group[] = [];
-  let restoreEscPlateMaterials: Array<() => void> = [];
-  let restoreEscCamera: (() => void) | undefined;
-  let mountedPropellers: THREE.Group[] = [];
-  let mountedPropNuts: THREE.Group[] = [];
+  let loadedModelPath: string | undefined;
   let frameMotion: SelectionPlayback | undefined;
-  let motorMotion: SelectionPlayback | undefined;
-  let escMotion: SelectionPlayback | undefined;
-  let batteryMotion: SelectionPlayback | undefined;
-  let propellerMotion: SelectionPlayback | undefined;
+  let vegaController: VegaFrameController | undefined;
   let frameAssembled = true;
-  let motorAssembled = false;
   let lastFrameMotionDuration = 0;
-  let lastMotorMotionDuration = 0;
-  let lastEscMotionDuration = 0;
-  let lastBatteryMotionDuration = 0;
-  let lastPropellerMotionDuration = 0;
-  let propellerVersion = 0;
-  let escVersion = 0;
-  let batteryVersion = 0;
-  let continueFrameSequenceAfterEsc = false;
-  let continueFrameSequenceAfterBattery = false;
-  let escStageActive = false;
-  let assemblyVersion = 0;
-  let assemblyRoot: THREE.Group | undefined;
-  let assemblyMixer: THREE.AnimationMixer | undefined;
-  let assemblyActions: THREE.AnimationAction[] = [];
-  let assemblyDuration = 0;
-  let assemblyTime = 0;
-  let assemblyStatus: AssemblyStatus = 'idle';
-  let assemblyListener: ((status: AssemblyStatus) => void) | undefined;
+  let assembly: AssemblyController | undefined;
+  let vegaInternals: VegaInternalsController | undefined;
+  let vegaFieldDemo: VegaFieldDemoController | undefined;
+  let vegaMultispectralDemo: MultispectralDemoController | undefined;
+  let multispectralExtension: VegaMultispectralSensorExtension | undefined;
+  let multispectralExtensionParent: THREE.Object3D | undefined;
+  let escController: EscController | undefined;
+  let tankController: AgriculturalTankController | undefined;
+  let batteryController: BatteryController | undefined;
+  let frontPayload: FrontPayloadController | undefined;
+  let motorController: MotorController | undefined;
+  let propellerController: PropellerController | undefined;
+  let propGuardController: PropGuardController | undefined;
+  let mountPropellersAfterGuards: () => void = () => {};
+  let waitingForMotorForPropellers = false;
 
-  const setAssemblyStatus = (status: AssemblyStatus): void => {
-    assemblyStatus = status;
-    assemblyListener?.(status);
+  const flightDemo = createFlightDemoBridge({
+    scene,
+    camera,
+    controls,
+    groundY: grid.position.y,
+    preview: cameraPreview,
+    state: {
+      getFrame: () => currentFrame,
+      isFrameAssembled: () => frameAssembled,
+      isFallback: () => currentIsFallback,
+      getCurrentFrameId: () => currentFrameId,
+      getCurrentRotorCount: () => currentRotorCount,
+      getLoadedFrameId: () => loadedFrameId,
+      getLoadedRotorCount: () => loadedRotorCount,
+      getMountedMotorCount: () => motorController?.getMotors().length ?? 0,
+      getMountedPropellers: () => propellerController?.getPropellers() ?? [],
+      isAssemblyActive: () => assembly?.isActive() ?? false,
+      isSelectionMotionActive: () => Boolean(frameMotion || vegaController?.isAnimating
+        || escController?.motion || batteryController?.motion
+        || motorController?.isMotionActive()
+        || propellerController?.isMotionActive() || propGuardController?.isMotionActive()
+        || frontPayload?.isMotionActive()),
+      getSelectedGimbalId: () => frontPayload?.selectedGimbalId,
+      getSelectedCameraId: () => frontPayload?.selectedCameraId,
+      getSelectedThermalCameraId: () => selectedThermalCameraId,
+      getSelectedLiDARId: () => selectedLiDARId,
+      getMountedGimbal: () => frontPayload?.mountedGimbal,
+      getMountedGimbalCameraNode: () => frontPayload?.mountedGimbalCameraNode,
+      getMountedCamera: () => frontPayload?.mountedCamera,
+    },
+  });
+
+  const isAnyFieldDemoActive = (): boolean => Boolean(
+    vegaFieldDemo?.active || vegaMultispectralDemo?.active,
+  );
+
+  const removeMultispectralExtension = (): void => {
+    if (!multispectralExtension) return;
+    multispectralExtension.dispose();
+    multispectralExtension = undefined;
+    multispectralExtensionParent = undefined;
   };
 
-  const clearPropellers = (): void => {
-    ++propellerVersion;
-    propellerMotion?.cancel();
-    propellerMotion = undefined;
-    for (const propeller of mountedPropellers) propeller.removeFromParent();
-    for (const nut of mountedPropNuts) nut.removeFromParent();
-    mountedPropellers = [];
-    mountedPropNuts = [];
-  };
-
-  const clearMotors = (): void => {
-    clearPropellers();
-    motorMotion?.cancel();
-    motorMotion = undefined;
-    motorAssembled = false;
-    for (const motor of mountedMotors) motor.removeFromParent();
-    mountedMotors = [];
-  };
-
-  const clearEscs = (): void => {
-    ++escVersion;
-    continueFrameSequenceAfterEsc = false;
-    escStageActive = false;
-    escMotion?.cancel();
-    escMotion = undefined;
-    restoreEscPlateMaterials.forEach((restore) => restore());
-    restoreEscPlateMaterials = [];
-    restoreEscCamera?.();
-    restoreEscCamera = undefined;
-    for (const esc of mountedEscs) esc.removeFromParent();
-    mountedEscs = [];
-  };
-
-  const clearBatteries = (): void => {
-    ++batteryVersion;
-    continueFrameSequenceAfterBattery = false;
-    batteryMotion?.cancel();
-    batteryMotion = undefined;
-    for (const battery of mountedBatteries) battery.removeFromParent();
-    mountedBatteries = [];
-  };
-
-  const revealCentralEscDuringInstall = (frame: THREE.Group): void => {
-    const plate = frame.getObjectByName('SmallQuad_TopPlate');
-    plate?.traverse((part) => {
-      if (!(part instanceof THREE.Mesh)) return;
-      const original = part.material;
-      const originals = Array.isArray(original) ? original : [original];
-      const temporary = originals.map((material: THREE.Material) => {
-        const copy = material.clone() as THREE.MeshStandardMaterial;
-        copy.transparent = true;
-        copy.opacity = 0.28;
-        copy.depthWrite = false;
-        return copy;
-      });
-      part.material = Array.isArray(original) ? temporary : temporary[0];
-      restoreEscPlateMaterials.push(() => {
-        part.material = original;
-        temporary.forEach((material) => material.dispose());
-      });
-    });
-  };
-
-  const focusCentralEscDuringInstall = (mount: THREE.Object3D): void => {
-    const previousPosition = camera.position.clone();
-    const previousTarget = controls.target.clone();
-    const previousMinimum = controls.minDistance;
-    const center = mount.getWorldPosition(new THREE.Vector3());
-    controls.minDistance = 0.08;
-    controls.target.copy(center);
-    camera.position.copy(center).add(new THREE.Vector3(0.20, 0.08, 0.20));
-    controls.update();
-    restoreEscCamera = () => {
-      camera.position.copy(previousPosition);
-      controls.target.copy(previousTarget);
-      controls.minDistance = previousMinimum;
-      controls.update();
-    };
-  };
-
-  const loadMotionAsset = (): Promise<GLTF> => {
-    const path = resolveAssemblyModel('frame-aster-450', 4)!;
-    let ready = assemblyCache.get(path);
-    if (!ready) {
-      ready = loadGltfAsset(path).catch((error: unknown) => {
-        assemblyCache.delete(path);
-        throw error;
-      });
-      assemblyCache.set(path, ready);
+  const syncVegaMultispectralExtension = (): void => {
+    const selected = currentFrameId === VEGA_FRAME_ID
+      && selectedMultispectralCameraId === MULTISPECTRAL_CAMERA_ID
+      && Boolean(vegaInternals?.hasFrontCamera());
+    const parent = selected
+      ? (vegaInternals?.getFrontCameraTiltPivot() ?? vegaInternals?.getFrontCameraRoot())
+      : undefined;
+    if (!parent) {
+      removeMultispectralExtension();
+      return;
     }
-    return ready;
+    if (multispectralExtension && multispectralExtensionParent === parent) return;
+    removeMultispectralExtension();
+    multispectralExtension = createVegaMultispectralSensorExtension();
+    parent.add(multispectralExtension.root);
+    multispectralExtensionParent = parent;
   };
 
-  const loadComponentTemplate = (path: string, cache: Map<string, Promise<THREE.Group>>): Promise<THREE.Group> => {
-    let ready = cache.get(path);
-    if (!ready) {
-      ready = loadGltfAsset(path).then((asset) => asset.scene).catch((error: unknown) => {
-        cache.delete(path);
-        throw error;
-      });
-      cache.set(path, ready);
-    }
-    return ready;
+  const cancelFlightDemo = (): void => {
+    flightDemo.cancel();
+    vegaFieldDemo?.cancel();
+    vegaMultispectralDemo?.cancel();
   };
 
-  const mountSelectedPropeller = (): Promise<void> => {
-    clearPropellers();
-    const version = propellerVersion;
-    const motorGeneration = motorVersion;
-    const frame = currentFrame;
-    const pair = resolvePropellerModel(selectedPropellerId);
-    if (!frame || !frameAssembled || !motorAssembled || mountedMotors.length !== 4 || !pair
-      || currentIsFallback || currentFrameId !== 'frame-aster-450' || currentRotorCount !== 4
-      || loadedFrameId !== currentFrameId || loadedRotorCount !== currentRotorCount) {
-      propellerReady = Promise.resolve();
-      return propellerReady;
-    }
-    const anchors = mountedMotors.map((motor, index) =>
-      motor.getObjectByName(`SmallQuad_Motor${String(index + 1).padStart(2, '0')}_PropellerMount`));
-    if (anchors.some((anchor) => !anchor)) {
-      console.warn('Selected motor is missing an Aster 450 PropellerMount anchor; propellers were not placed.');
-      propellerReady = Promise.resolve();
-      return propellerReady;
-    }
-    propellerReady = Promise.all([
-      loadComponentTemplate(pair.cw, propellerCache),
-      loadComponentTemplate(pair.ccw, propellerCache),
-      loadComponentTemplate(PROPELLER_CAP_PATH, propellerCache),
-      loadMotionAsset().catch((error: unknown) => {
-        console.warn('Aster 450 propeller motion unavailable; mounting propellers in their final positions.', error);
-        return undefined;
-      }),
-    ]).then(([cw, ccw, cap, motion]) => {
-      if (version !== propellerVersion || motorGeneration !== motorVersion || frame !== currentFrame) return;
-      const propellers: THREE.Group[] = [];
-      const nuts: THREE.Group[] = [];
-      for (let index = 0; index < 4; index++) {
-        const suffix = String(index + 1).padStart(2, '0');
-        const anchor = anchors[index]!;
-        const propeller = new THREE.Group();
-        propeller.name = `SmallQuad_Propeller_${suffix}`;
-        propeller.visible = false;
-        // glTF is Y-up. Keep the named runtime root's local +Z on the shaft
-        // for future RPM control, while the imported blade mesh stays seated.
-        propeller.rotation.x = -Math.PI / 2;
-        const visual = (ASTER_PROPELLER_HANDEDNESS[index] === 'cw' ? cw : ccw).clone(true);
-        visual.name = `SelectedPropellerVisual_${suffix}`;
-        visual.rotation.x = Math.PI / 2;
-        visual.traverse((part) => {
-          if (part instanceof THREE.Mesh) { part.castShadow = true; part.receiveShadow = true; }
-        });
-        propeller.add(visual);
-        anchor.add(propeller);
-        propellers.push(propeller);
+  const requiredElectronics = createRequiredElectronicsController({
+    getFrame: () => currentFrame,
+    isFrameAssembled: () => frameAssembled,
+    isFallback: () => currentIsFallback,
+    getCurrentFrameId: () => currentFrameId,
+    getCurrentRotorCount: () => currentRotorCount,
+  });
 
-        const nut = new THREE.Group();
-        nut.name = `SmallQuad_PropNut_${suffix}`;
-        nut.visible = false;
-        const capVisual = cap.clone(true);
-        capVisual.name = `SelectedPropNutVisual_${suffix}`;
-        const capMesh = capVisual.getObjectByName('SmallProp_RetainingNut');
-        if (!capMesh) throw new Error(`Retaining cap GLB is missing SmallProp_RetainingNut.`);
-        capMesh.name = `SmallQuad_PropNut_${suffix}_Mesh`;
-        if (capMesh instanceof THREE.Mesh) {
-          capMesh.castShadow = true;
-          capMesh.receiveShadow = true;
-        }
-        nut.add(capVisual);
-        anchor.add(nut);
-        nuts.push(nut);
+  vegaInternals = createVegaInternalsController({
+    camera,
+    controls,
+    getInternalsRoot: () => vegaController?.internalElectronicsRoot,
+    getVegaController: () => vegaController,
+    isVegaActive: () => Boolean(
+      currentFrameId === VEGA_FRAME_ID
+      && loadedFrameId === VEGA_FRAME_ID
+      && frameAssembled
+      && !currentIsFallback
+      && vegaController
+      && currentFrame === vegaController.root
+      && currentFrame?.parent === scene,
+    ),
+    getRotorCount: () => currentRotorCount,
+    isCoaxial: () => currentPropulsionArchitecture === 'coaxial',
+  });
+
+  const {
+    loadMotionAsset,
+    loadBatteryMotionAsset,
+    loadCameraMotionAsset,
+    loadGimbalMotionAsset,
+    loadGimbalCameraMotionAsset,
+  } = createMotionAssets({ assemblyCache, batteryMotionCache });
+
+  propellerController = createPropellerController({
+    getFrame: () => currentFrame,
+    isFrameAssembled: () => frameAssembled,
+    isMotorAssembled: () => motorController?.isAssembled() ?? false,
+    getMotors: () => motorController?.getMotors() ?? [],
+    isFallback: () => currentIsFallback,
+    getCurrentFrameId: () => currentFrameId,
+    getCurrentRotorCount: () => currentRotorCount,
+    getPropulsionArchitecture: () => currentPropulsionArchitecture,
+    getLoadedFrameId: () => loadedFrameId,
+    getLoadedRotorCount: () => loadedRotorCount,
+    loadMotionAsset,
+    afterRequired: (action) => requiredElectronics.after(action),
+    isFlightDemoActive: () => flightDemo.isActive,
+    cancelFlightDemo,
+    propellerCache,
+  });
+
+  motorController = createMotorController({
+    getFrame: () => currentFrame,
+    isFrameAssembled: () => frameAssembled,
+    isFallback: () => currentIsFallback,
+    getCurrentFrameId: () => currentFrameId,
+    getCurrentRotorCount: () => currentRotorCount,
+    getLoadedFrameId: () => loadedFrameId,
+    getLoadedRotorCount: () => loadedRotorCount,
+    loadMotionAsset,
+    afterRequired: (action) => requiredElectronics.after(action),
+    isFlightDemoActive: () => flightDemo.isActive,
+    cancelFlightDemo,
+    clearPropellers: () => propellerController!.clear(),
+    mountPropellers: () => mountPropellersAfterGuards(),
+    motorCache,
+  });
+
+  propGuardController = createPropGuardController({
+    getFrame: () => currentFrame,
+    isFrameAssembled: () => frameAssembled,
+    isMotorAssembled: () => motorController?.isAssembled() ?? false,
+    getMotorCount: () => motorController?.getMotors().length ?? 0,
+    isFallback: () => currentIsFallback,
+    getCurrentFrameId: () => currentFrameId,
+    getCurrentRotorCount: () => currentRotorCount,
+    getLoadedFrameId: () => loadedFrameId,
+    getLoadedRotorCount: () => loadedRotorCount,
+    isFlightDemoActive: () => flightDemo.isActive,
+    cancelFlightDemo,
+    afterRequired: (action) => requiredElectronics.after(action),
+    onSeated: () => {
+      void propellerController!.mountSelected();
+    },
+    propGuardCache,
+  });
+
+  mountPropellersAfterGuards = () => {
+    const selectedPropeller = propellerController!.getSelectedId();
+    const guardId = resolvePropeller(selectedPropeller)?.guardId;
+    if (!guardId) {
+      if (propGuardController!.hasSelected()) {
+        void propGuardController!.setSelected(undefined);
       }
-      mountedPropellers = propellers;
-      mountedPropNuts = nuts;
-      if (motion) {
-        try {
-          const prepared = preparePropellerInstallation(frame, motion.animations);
-          propellerMotion = prepared.playback;
-          lastPropellerMotionDuration = prepared.window.duration;
-        } catch (error) {
-          console.warn('Aster 450 propeller clips could not bind; mounting in final positions.', error);
-        }
-      }
-      propellers.forEach((root) => { root.visible = true; });
-      nuts.forEach((root) => { root.visible = true; });
-    }, (error: unknown) => {
-      if (version === propellerVersion) console.warn('Aster 450 propeller assets unavailable.', error);
-    });
-    return propellerReady;
-  };
-
-  const setSelectedPropeller = (propellerId?: string): Promise<void> => {
-    selectedPropellerId = propellerId;
-    return mountSelectedPropeller();
-  };
-
-  const mountSelectedMotor = (): Promise<void> => {
-    const version = ++motorVersion;
-    clearMotors();
-    const frame = currentFrame;
-    const path = resolveMotorModel(selectedMotorId);
-    if (!frame || !frameAssembled || currentIsFallback || !path
-      || currentFrameId !== 'frame-aster-450' || currentRotorCount !== 4
-      || loadedFrameId !== currentFrameId || loadedRotorCount !== currentRotorCount) {
-      motorReady = Promise.resolve();
-      return motorReady;
+      void propellerController!.mountSelected();
+      return;
     }
-    let templateReady = motorCache.get(path);
-    if (!templateReady) {
-      templateReady = loadGltfAsset(path).then((asset) => asset.scene).catch((error: unknown) => {
-        motorCache.delete(path);
-        throw error;
-      });
-      motorCache.set(path, templateReady);
+    if (propGuardController!.getSelectedId() !== guardId) {
+      // A frame replacement resets guards while the guarded propeller selection
+      // can remain valid. Re-derive the guard stage before mounting blades.
+      propellerController!.clear();
+      void propGuardController!.setSelected(guardId);
+      return;
     }
-    motorReady = Promise.all([templateReady, loadMotionAsset().catch((error: unknown) => {
-      console.warn('Aster 450 motor motion unavailable; mounting motors in their final positions.', error);
-      return undefined;
-    })]).then(([template, motion]) => {
-      if (version !== motorVersion || frame !== currentFrame) return;
-      const instances: THREE.Group[] = [];
-      for (let index = 1; index <= 4; index++) {
-        const suffix = String(index).padStart(2, '0');
-        const anchor = frame.getObjectByName(`SmallQuad_MotorMount_${suffix}`);
-        if (!anchor) {
-          console.warn(`Aster 450 motor mount ${suffix} is missing from the frame GLB.`);
-          instances.forEach((motor) => motor.removeFromParent());
+    if (propGuardController!.isMotionActive()) return;
+    if (!propGuardController!.isSeated()) {
+      void propGuardController!.mount();
+      return;
+    }
+    if (!motorController!.isAssembled()) {
+      // A mixed rapid change can seat the guards before the replacement motors
+      // finish. Retry the propeller stage once the motor animation is complete.
+      if (waitingForMotorForPropellers) return;
+      waitingForMotorForPropellers = true;
+      let attempts = 0;
+      const retry = (): void => {
+        if (!motorController || !currentFrame || loadedFrameId !== currentFrameId
+          || ++attempts > 80) {
+          waitingForMotorForPropellers = false;
           return;
         }
-        const motor = new THREE.Group();
-        motor.name = `SmallQuad_Motor_${suffix}`;
-        motor.visible = false;
-        const visual = template.clone(true);
-        visual.name = `SelectedMotorVisual_${suffix}`;
-        const propellerMount = visual.getObjectByName('SmallMotorOpen_PropellerMount')
-          ?? visual.getObjectByName('SmallMotor_PropellerMount');
-        if (!propellerMount) throw new Error(`Motor GLB "${path}" has no PropellerMount anchor.`);
-        propellerMount.name = `SmallQuad_Motor${suffix}_PropellerMount`;
-        visual.traverse((part) => {
-          if (part instanceof THREE.Mesh) {
-            part.castShadow = true;
-            part.receiveShadow = true;
-          }
-        });
-        motor.add(visual);
-        anchor.add(motor);
-        instances.push(motor);
-      }
-      mountedMotors = instances;
-      if (motion) {
-        try {
-          const prepared = prepareMotorInstallation(frame, motion.animations);
-          motorMotion = prepared.playback;
-          lastMotorMotionDuration = prepared.window.duration;
-        } catch (error) {
-          console.warn('Aster 450 motor clips could not bind; mounting motors in their final positions.', error);
+        if (!motorController.isAssembled()) {
+          window.setTimeout(retry, 25);
+          return;
         }
-      }
-      instances.forEach((motor) => { motor.visible = true; });
-      motorAssembled = !motorMotion;
-      if (motorAssembled) void mountSelectedPropeller();
-    }, (error: unknown) => {
-      if (version === motorVersion) console.warn(`Motor GLB "${path}" unavailable.`, error);
-    });
-    return motorReady;
+        waitingForMotorForPropellers = false;
+        mountPropellersAfterGuards();
+      };
+      window.setTimeout(retry, 25);
+      return;
+    }
+    void propellerController!.mountSelected();
   };
 
-  const setSelectedMotor = (motorId?: string): Promise<void> => {
-    selectedMotorId = motorId;
-    return mountSelectedMotor();
+  /**
+   * A guarded propeller variant is a complete configuration: the guard stage
+   * runs first, then the propeller stage. Plain variants skip the guard stage.
+   * Guard state is derived from the selected propeller, never toggled directly.
+   */
+  const setSelectedPropeller = (id?: string): Promise<void> => {
+    if (flightDemo.isActive || isAnyFieldDemoActive()) cancelFlightDemo();
+    propellerController!.select(id);
+    const guardId = resolvePropeller(id)?.guardId;
+    const currentGuardId = propGuardController!.getSelectedId();
+
+    if (guardId === currentGuardId) {
+      if (!guardId || propGuardController!.isSeated()) {
+        return propellerController!.mountSelected();
+      }
+      if (propGuardController!.isMotionActive()) return propGuardController!.ready;
+      return propGuardController!.setSelected(guardId);
+    }
+
+    propellerController!.clear();
+    if (!guardId) {
+      propGuardController!.setSelected(undefined);
+      return propellerController!.mountSelected();
+    }
+    return propGuardController!.setSelected(guardId);
   };
 
-  const mountSelectedBattery = (continueToMotors = false): Promise<void> => {
-    clearBatteries();
-    continueFrameSequenceAfterBattery = continueToMotors;
-    const version = batteryVersion;
-    const frame = currentFrame;
-    const path = resolveBatteryModel(selectedBatteryId);
-    const continueSequence = (): void => {
-      if (continueFrameSequenceAfterBattery && frameAssembled) {
-        continueFrameSequenceAfterBattery = false;
-        void mountSelectedMotor();
-      }
+  const {
+    getAvailability: getFlightDemoAvailability,
+    start: startFlightDemo,
+    seek: seekFlightDemo,
+    pause: pauseFlightDemo,
+    resume: resumeFlightDemo,
+  } = flightDemo;
+
+  /**
+   * Selecting a coaxial motor automatically switches the propeller controller
+   * to the paired arrangement. The motor controller performs the race-safe
+   * motor/propeller replacement and stand visibility update.
+   */
+  const setSelectedMotor = (id?: string): Promise<void> => {
+    if (flightDemo.isActive || isAnyFieldDemoActive()) cancelFlightDemo();
+    const nextArchitecture: PropulsionArchitecture = resolveMotorAsset(id)?.coaxial
+      ? 'coaxial'
+      : 'standard';
+    if (nextArchitecture !== currentPropulsionArchitecture) {
+      currentPropulsionArchitecture = nextArchitecture;
+      propellerController!.clear();
+      void vegaInternals?.refreshLayout();
+    }
+    return motorController!.setSelected(id);
+  };
+
+  const setSelectedEsc = (id?: string): Promise<void> => {
+    if (flightDemo.isActive || isAnyFieldDemoActive()) cancelFlightDemo();
+    void vegaInternals?.setSelectedEsc(id);
+    return escController!.setSelected(id);
+  };
+
+  const setSelectedBattery = (id?: string): Promise<void> => {
+    if (isAnyFieldDemoActive()) cancelFlightDemo();
+    void vegaInternals?.setSelectedBattery(id);
+    return batteryController!.setSelected(id);
+  };
+
+  const showInternals = (): boolean => vegaInternals?.showInternals() ?? false;
+  const closeInternals = (): boolean => vegaInternals?.closeInternals() ?? false;
+  const toggleInternals = (): boolean => vegaInternals?.toggleInternals() ?? false;
+  const raiseCover = (): boolean => vegaInternals?.raiseCover() ?? false;
+  const lowerCover = (): boolean => vegaInternals?.lowerCover() ?? false;
+  const toggleCover = (): boolean => vegaInternals?.toggleCover() ?? false;
+
+  const getVegaFrontCameraAnchor = (): THREE.Object3D | undefined => {
+    if (currentFrameId !== VEGA_FRAME_ID || !vegaController) return undefined;
+    const mounted = vegaInternals?.getFrontCameraRoot();
+    const lensAnchor = vegaInternals?.getFrontCameraLensAnchor();
+    if (!mounted || !lensAnchor) return undefined;
+    return resolveOpticalAnchor(vegaController.root, mounted, undefined, 'rgb') ?? lensAnchor;
+  };
+
+  const isVegaPreviewAvailable = (): boolean => Boolean(getVegaFrontCameraAnchor());
+
+  const openVegaRgbPreview = (): boolean => {
+    const anchor = getVegaFrontCameraAnchor();
+    if (!anchor) return false;
+    if (isAnyFieldDemoActive()) return false;
+    if (flightDemo.isActive) cancelFlightDemo();
+    cameraPreview.open('rgb', anchor);
+    return true;
+  };
+
+  const closeVegaRgbPreview = (): void => {
+    if (cameraPreview.isOpen && cameraPreview.mode === 'rgb'
+      && currentFrameId === VEGA_FRAME_ID) {
+      cameraPreview.close();
+    }
+  };
+
+  const toggleVegaRgbPreview = (): boolean => {
+    if (currentFrameId === VEGA_FRAME_ID && cameraPreview.isOpen
+      && cameraPreview.mode === 'rgb') {
+      cameraPreview.close();
+      return false;
+    }
+    return openVegaRgbPreview();
+  };
+
+  const isVegaCameraTiltAvailable = (): boolean => (
+    currentFrameId === VEGA_FRAME_ID && Boolean(vegaInternals?.hasFrontCamera())
+  );
+
+  const setVegaCameraTilt = (
+    degrees: number,
+    options?: { immediate?: boolean },
+  ): boolean => {
+    if (!isVegaCameraTiltAvailable() || !vegaInternals) return false;
+    vegaInternals.setFrontCameraTilt(degrees, options);
+    return true;
+  };
+
+  const nudgeVegaCameraTilt = (deltaDegrees: number): boolean => {
+    if (!isVegaCameraTiltAvailable() || !vegaInternals) return false;
+    vegaInternals.nudgeFrontCameraTilt(deltaDegrees);
+    return true;
+  };
+
+  const setVegaCameraTiltSweep = (enabled: boolean): boolean => {
+    if (!isVegaCameraTiltAvailable() || !vegaInternals) return false;
+    vegaInternals.setFrontCameraTiltSweep(enabled);
+    return enabled;
+  };
+
+  const toggleVegaCameraTiltSweep = (): boolean => {
+    if (!isVegaCameraTiltAvailable() || !vegaInternals) return false;
+    const next = !vegaInternals.isFrontCameraTiltSweepEnabled();
+    vegaInternals.setFrontCameraTiltSweep(next);
+    return next;
+  };
+  const cancelShellAnimation = (): void => {
+    if (vegaInternals?.isOpen() || vegaInternals?.isActive()) {
+      vegaInternals.cancelAnimation();
+      return;
+    }
+    vegaController?.cancelShell();
+  };
+
+  const setSelectedThermalCamera = (componentId?: string): Promise<void> => {
+    selectedThermalCameraId = componentId === THERMAL_CAMERA_CATALOG_ID ? componentId : undefined;
+    if (flightDemo.isActive || isAnyFieldDemoActive()) cancelFlightDemo();
+    return Promise.resolve();
+  };
+
+  const setSelectedLiDAR = (componentId?: string): Promise<void> => {
+    selectedLiDARId = componentId === LIDAR_CATALOG_ID ? componentId : undefined;
+    if (flightDemo.isActive || isAnyFieldDemoActive()) cancelFlightDemo();
+    return Promise.resolve();
+  };
+
+  const setSelectedMultispectralCamera = (componentId?: string): Promise<void> => {
+    const next = isMultispectralCameraId(componentId) ? componentId : undefined;
+    const changed = next !== selectedMultispectralCameraId;
+    selectedMultispectralCameraId = next;
+    if (changed) {
+      if (isAnyFieldDemoActive()) cancelFlightDemo();
+      syncVegaMultispectralExtension();
+    }
+    return Promise.resolve();
+  };
+
+  batteryController = createBatteryController({
+    camera,
+    controls,
+    getFrame: () => currentFrame,
+    isFrameAssembled: () => frameAssembled,
+    isFallback: () => currentIsFallback,
+    getCurrentFrameId: () => currentFrameId,
+    getCurrentRotorCount: () => currentRotorCount,
+    getLoadedFrameId: () => loadedFrameId,
+    getLoadedRotorCount: () => loadedRotorCount,
+    loadMotionAsset: loadBatteryMotionAsset,
+    afterRequired: (action) => requiredElectronics.after(action),
+    isFlightDemoActive: () => flightDemo.isActive,
+    cancelFlightDemo,
+    isEscStageActive: () => escController?.isStageActive() ?? false,
+    continueToMotors: () => { void motorController?.mount(); },
+    batteryCache,
+  });
+
+  frontPayload = createFrontPayloadController({
+    getFrame: () => currentFrame,
+    isFrameAssembled: () => frameAssembled,
+    isFallback: () => currentIsFallback,
+    getCurrentFrameId: () => currentFrameId,
+    getCurrentRotorCount: () => currentRotorCount,
+    getLoadedFrameId: () => loadedFrameId,
+    getLoadedRotorCount: () => loadedRotorCount,
+    isFlightDemoActive: () => flightDemo.isActive,
+    cancelFlightDemo,
+    isRequiredElectronicsActive: () => requiredElectronics.isActive(),
+    loadCameraMotionAsset,
+    loadGimbalMotionAsset,
+    loadGimbalCameraMotionAsset,
+    cameraCache,
+    gimbalCache,
+  });
+
+  escController = createEscController({
+    camera,
+    controls,
+    getFrame: () => currentFrame,
+    isFrameAssembled: () => frameAssembled,
+    isFallback: () => currentIsFallback,
+    getCurrentFrameId: () => currentFrameId,
+    getCurrentRotorCount: () => currentRotorCount,
+    getLoadedFrameId: () => loadedFrameId,
+    getLoadedRotorCount: () => loadedRotorCount,
+    loadMotionAsset,
+    afterRequired: (action) => requiredElectronics.after(action),
+    cancelFlightDemo,
+    continueToBattery: () => { void batteryController?.mount(true); },
+    hasSelectedBattery: () => batteryController?.hasSelected() ?? false,
+    getMountedBatteryCount: () => batteryController?.getMountedCount() ?? 0,
+    mountBattery: () => { void batteryController?.mount(); },
+    escCache,
+  });
+
+  const setDemoCameraTilt = (
+    degrees: number,
+    options?: { immediate?: boolean },
+  ): boolean => {
+    if (!vegaInternals?.hasFrontCamera()) return false;
+    vegaInternals.setFrontCameraTilt(degrees, options);
+    return true;
+  };
+
+  const setDemoCameraTiltSweep = (enabled: boolean): boolean => {
+    if (!vegaInternals?.hasFrontCamera()) return false;
+    vegaInternals.setFrontCameraTiltSweep(enabled);
+    return true;
+  };
+
+  tankController = createAgriculturalTankController({
+    camera,
+    controls,
+    getFrame: () => currentFrame,
+    getCurrentFrameId: () => currentFrameId,
+    getCurrentRotorCount: () => currentRotorCount,
+    isFrameAssembled: () => frameAssembled,
+    isFallback: () => currentIsFallback,
+    waitForFrameReady: () => modelReady,
+    isFlightDemoActive: () => flightDemo.isActive || isAnyFieldDemoActive(),
+    cancelFlightDemo,
+    tankCache,
+  });
+
+  const setSelectedAgriculturalModule = (componentId?: string): Promise<void> => {
+    const nextId = getAgriculturalTankAsset(componentId) ? componentId : undefined;
+    const changed = nextId !== selectedAgriculturalModuleId;
+    selectedAgriculturalModuleId = nextId;
+    if (changed) {
+      if (isAnyFieldDemoActive()) cancelFlightDemo();
+      return tankController!.setSelected(nextId);
+    }
+    return tankController!.ready;
+  };
+
+  const setTankLiquidMass = (payloadKg: number): void => {
+    tankController?.setLiquidMass(payloadKg);
+  };
+
+  vegaFieldDemo = createVegaFieldDemoController({
+    scene,
+    camera,
+    controls,
+    groundY: grid.position.y,
+    grid,
+    renderer,
+    preview: cameraPreview,
+    getFrame: () => currentFrame,
+    getCurrentFrameId: () => currentFrameId,
+    getLoadedFrameId: () => loadedFrameId,
+    getCurrentRotorCount: () => currentRotorCount,
+    isFrameAssembled: () => frameAssembled,
+    isFallback: () => currentIsFallback,
+    isAssemblyActive: () => assembly?.isActive() ?? false,
+    isSelectionMotionActive: () => Boolean(
+      frameMotion || vegaController?.isAnimating || vegaInternals?.isActive()
+      || escController?.motion || batteryController?.motion
+      || motorController?.isMotionActive() || propellerController?.isMotionActive()
+      || propGuardController?.isMotionActive() || frontPayload?.isMotionActive(),
+    ),
+    getCameraAnchor: () => getVegaFrontCameraAnchor(),
+    getCameraTilt: () => vegaInternals?.getFrontCameraTilt() ?? 0,
+    setCameraTilt: setDemoCameraTilt,
+    getCameraTiltSweep: () => Boolean(vegaInternals?.isFrontCameraTiltSweepEnabled()),
+    setCameraTiltSweep: setDemoCameraTiltSweep,
+  });
+
+  vegaMultispectralDemo = createMultispectralDemoController({
+    scene,
+    camera,
+    controls,
+    groundY: grid.position.y,
+    grid,
+    renderer,
+    preview: cameraPreview,
+    getFrame: () => currentFrame,
+    getCurrentFrameId: () => currentFrameId,
+    getLoadedFrameId: () => loadedFrameId,
+    getCurrentRotorCount: () => currentRotorCount,
+    isFrameAssembled: () => frameAssembled,
+    isFallback: () => currentIsFallback,
+    isAssemblyActive: () => assembly?.isActive() ?? false,
+    isSelectionMotionActive: () => Boolean(
+      frameMotion || vegaController?.isAnimating || vegaInternals?.isActive()
+      || escController?.motion || batteryController?.motion
+      || motorController?.isMotionActive() || propellerController?.isMotionActive()
+      || propGuardController?.isMotionActive() || frontPayload?.isMotionActive(),
+    ),
+    getCameraAnchor: () => getVegaFrontCameraAnchor(),
+    getCameraTilt: () => vegaInternals?.getFrontCameraTilt() ?? 0,
+    setCameraTilt: setDemoCameraTilt,
+    getCameraTiltSweep: () => Boolean(vegaInternals?.isFrontCameraTiltSweepEnabled()),
+    setCameraTiltSweep: setDemoCameraTiltSweep,
+    isMultispectralSelected: () =>
+      selectedMultispectralCameraId === MULTISPECTRAL_CAMERA_ID,
+  });
+
+  const startVegaFieldDemo = (): boolean => {
+    if (flightDemo.isActive) flightDemo.cancel();
+    if (assembly?.isActive() || assembly?.status === 'loading') return false;
+    if (vegaMultispectralDemo?.active) vegaMultispectralDemo.cancel();
+    return vegaFieldDemo?.start() ?? false;
+  };
+
+  const startVegaMultispectralDemo = (): boolean => {
+    if (flightDemo.isActive) flightDemo.cancel();
+    if (assembly?.isActive() || assembly?.status === 'loading') return false;
+    if (vegaFieldDemo?.active) vegaFieldDemo.cancel();
+    return vegaMultispectralDemo?.start() ?? false;
+  };
+  const cancelVegaMultispectralDemo = (): void => vegaMultispectralDemo?.cancel();
+  const pauseVegaMultispectralDemo = (): void => vegaMultispectralDemo?.pause();
+  const resumeVegaMultispectralDemo = (): void => vegaMultispectralDemo?.resume();
+  const restartVegaMultispectralDemo = (): void => vegaMultispectralDemo?.restart();
+  const toggleVegaMultispectralPreviewExpanded = (): boolean =>
+    vegaMultispectralDemo?.togglePreviewExpanded() ?? false;
+  const setVegaMultispectralCameraMode = (mode: MultispectralCameraMode): void =>
+    vegaMultispectralDemo?.setCameraMode(mode);
+  const toggleVegaMultispectralCameraMode = (): MultispectralCameraMode =>
+    vegaMultispectralDemo?.toggleCameraMode() ?? 'rgb';
+  const seekVegaMultispectralDemo = (seconds: number): void =>
+    vegaMultispectralDemo?.seek(seconds);
+  const getVegaMultispectralDemoAvailability = (): VegaFieldDemoAvailability =>
+    vegaMultispectralDemo?.getAvailability()
+      ?? { available: false, reason: 'Multispectral demo unavailable.' };
+  const projectVegaFieldPoint = (x: number, z: number): {
+    x: number; y: number; visible: boolean;
+  } => {
+    const projected = vegaMultispectralDemo?.projectFieldPoint(x, z);
+    if (projected) return projected;
+    const point = new THREE.Vector3(x, grid.position.y + 0.35, z).project(camera);
+    return {
+      x: (point.x * 0.5 + 0.5) * 100,
+      y: (-point.y * 0.5 + 0.5) * 100,
+      visible: point.z > -1 && point.z < 1
+        && Math.abs(point.x) <= 1.02 && Math.abs(point.y) <= 1.02,
     };
-    if (!frame || !frameAssembled || currentIsFallback || !path
-      || currentFrameId !== 'frame-aster-450' || currentRotorCount !== 4
-      || loadedFrameId !== currentFrameId || loadedRotorCount !== currentRotorCount) {
-      batteryReady = Promise.resolve();
-      continueSequence();
-      return batteryReady;
-    }
-    const anchor = frame.getObjectByName('SmallQuad_BatteryMount');
-    if (!anchor) {
-      console.warn('Aster 450 frame is missing SmallQuad_BatteryMount; battery was not placed.');
-      batteryReady = Promise.resolve();
-      continueSequence();
-      return batteryReady;
-    }
-    batteryReady = Promise.all([loadComponentTemplate(path, batteryCache),
-      loadMotionAsset().catch((error: unknown) => {
-        console.warn('Aster 450 battery motion unavailable; mounting battery in its final position.', error);
-        return undefined;
-      })]).then(([template, motion]) => {
-      if (version !== batteryVersion || frame !== currentFrame) return;
-      const battery = new THREE.Group();
-      battery.name = 'SmallQuad_Battery';
-      battery.visible = false;
-      const visual = template.clone(true);
-      visual.name = 'SelectedBatteryVisual';
-      visual.traverse((part) => {
-        if (part instanceof THREE.Mesh) { part.castShadow = true; part.receiveShadow = true; }
-      });
-      battery.add(visual);
-      anchor.add(battery);
-      mountedBatteries = [battery];
-      if (motion) {
-        try {
-          const prepared = prepareBatteryInstallation(frame, motion.animations);
-          batteryMotion = prepared.playback;
-          lastBatteryMotionDuration = prepared.window.duration;
-        } catch (error) {
-          console.warn('Aster 450 battery clip could not bind; mounting in its final position.', error);
-        }
-      }
-      battery.visible = true;
-      if (!batteryMotion) continueSequence();
-    }, (error: unknown) => {
-      if (version === batteryVersion) {
-        console.warn(`Battery GLB "${path}" unavailable.`, error);
-        continueSequence();
-      }
-    });
-    return batteryReady;
   };
+  const cancelVegaFieldDemo = (): void => vegaFieldDemo?.cancel();
+  const pauseVegaFieldDemo = (): void => vegaFieldDemo?.pause();
+  const resumeVegaFieldDemo = (): void => vegaFieldDemo?.resume();
+  const restartVegaFieldDemo = (): void => vegaFieldDemo?.restart();
+  const toggleVegaFieldDemoPreviewExpanded = (): boolean =>
+    vegaFieldDemo?.togglePreviewExpanded() ?? false;
+  const seekVegaFieldDemo = (seconds: number): void => vegaFieldDemo?.seek(seconds);
+  const getVegaFieldDemoAvailability = (): VegaFieldDemoAvailability =>
+    vegaFieldDemo?.getAvailability() ?? { available: false, reason: 'Field demo unavailable.' };
 
-  const setSelectedBattery = (batteryId?: string): Promise<void> => {
-    selectedBatteryId = batteryId;
-    if (escStageActive) {
-      clearBatteries();
-      batteryReady = Promise.resolve();
-      return batteryReady;
-    }
-    return mountSelectedBattery();
-  };
-
-  const mountSelectedEsc = (continueToBattery = false): Promise<void> => {
-    clearEscs();
-    continueFrameSequenceAfterEsc = continueToBattery;
-    const version = escVersion;
+  const startRequiredThenEsc = async (): Promise<void> => {
     const frame = currentFrame;
-    const path = resolveEscModel(selectedEscId);
-    if (!frame || !frameAssembled || currentIsFallback || !path
-      || currentFrameId !== 'frame-aster-450' || currentRotorCount !== 4
-      || loadedFrameId !== currentFrameId || loadedRotorCount !== currentRotorCount) {
-      escReady = Promise.resolve();
-      if (continueFrameSequenceAfterEsc && frameAssembled) {
-        continueFrameSequenceAfterEsc = false;
-        void mountSelectedBattery(true);
-      }
-      return escReady;
+    const isLoading = (): boolean => assembly?.status === 'loading';
+    await requiredElectronics.mount();
+    if (frame !== currentFrame || !frameAssembled || assembly?.isActive() || isLoading()) return;
+    if (frontPayload!.selectedCameraId) {
+      await frontPayload!.mount();
+      if (frame !== currentFrame || !frameAssembled || assembly?.isActive() || isLoading()) return;
+      if (frontPayload!.stage !== 'idle') await frontPayload!.done;
+      if (frame !== currentFrame || !frameAssembled || assembly?.isActive() || isLoading()) return;
     }
-    escStageActive = true;
-    const anchor = frame.getObjectByName('SmallQuad_ESCMount');
-    if (!anchor) {
-      console.warn('Aster 450 frame is missing its central ESCMount anchor; ESC was not placed.');
-      escReady = Promise.resolve();
-      if (continueFrameSequenceAfterEsc) {
-        continueFrameSequenceAfterEsc = false;
-        escStageActive = false;
-        void mountSelectedBattery(true);
-      }
-      return escReady;
-    }
-    escReady = Promise.all([loadComponentTemplate(path, escCache),
-      loadMotionAsset().catch((error: unknown) => {
-        console.warn('Aster 450 ESC motion unavailable; mounting ESCs in final positions.', error);
-        return undefined;
-      })]).then(([template, motion]) => {
-      if (version !== escVersion || frame !== currentFrame) return;
-      const esc = new THREE.Group();
-      esc.name = 'SmallQuad_ESC_4in1';
-      esc.visible = false;
-      const visual = template.clone(true);
-      visual.name = 'SelectedEscVisual_4in1';
-      visual.traverse((part) => {
-        if (part instanceof THREE.Mesh) { part.castShadow = true; part.receiveShadow = true; }
-      });
-      esc.add(visual);
-      anchor.add(esc);
-      mountedEscs = [esc];
-      if (motion) {
-        try {
-          const prepared = prepareEscInstallation(frame, motion.animations);
-          escMotion = prepared.playback;
-          lastEscMotionDuration = prepared.window.duration;
-        } catch (error) {
-          console.warn('Aster 450 ESC clips could not bind; mounting in final positions.', error);
-        }
-      }
-      if (escMotion) {
-        revealCentralEscDuringInstall(frame);
-        focusCentralEscDuringInstall(anchor);
-      }
-      esc.visible = true;
-      if (!escMotion) {
-        escStageActive = false;
-        if (continueFrameSequenceAfterEsc) {
-          continueFrameSequenceAfterEsc = false;
-          void mountSelectedBattery(true);
-        } else if (selectedBatteryId && mountedBatteries.length === 0) {
-          void mountSelectedBattery();
-        }
-      }
-    }, (error: unknown) => {
-      if (version === escVersion) {
-        escStageActive = false;
-        console.warn(`ESC GLB "${path}" unavailable.`, error);
-        if (continueFrameSequenceAfterEsc) {
-          continueFrameSequenceAfterEsc = false;
-          void mountSelectedBattery(true);
-        } else if (selectedBatteryId && mountedBatteries.length === 0) {
-          void mountSelectedBattery();
-        }
-      }
-    });
-    return escReady;
-  };
-
-  const setSelectedEsc = (escId?: string): Promise<void> => {
-    selectedEscId = escId;
-    return mountSelectedEsc();
+    void escController!.mount(true);
   };
 
   const frameModel = (resetView = false): void => {
     if (!modelBounds) return;
+    frameCameraToBounds(camera, controls, modelBounds, resetView);
+  };
 
-    const center = modelBounds.getCenter(new THREE.Vector3());
-    const radius = modelBounds.getBoundingSphere(new THREE.Sphere()).radius;
-    const verticalFov = THREE.MathUtils.degToRad(camera.fov);
-    const horizontalFov = 2 * Math.atan(Math.tan(verticalFov / 2) * camera.aspect);
-    const fitDistance = radius / Math.sin(Math.min(verticalFov, horizontalFov) / 2) * 1.2;
-    const distance = resetView ? fitDistance : Math.max(fitDistance, camera.position.distanceTo(controls.target));
-    const direction = resetView
-      ? new THREE.Vector3(4.5, 3.4, 5.5).normalize()
-      : camera.position.clone().sub(controls.target).normalize();
-
-    controls.target.copy(center);
-    controls.minDistance = radius * 1.2;
-    controls.maxDistance = Math.max(14, distance * 3);
-    camera.near = Math.max(0.001, radius / 100);
-    camera.far = Math.max(100, controls.maxDistance + radius * 2);
-    camera.position.copy(center).addScaledVector(direction, distance);
-    camera.updateProjectionMatrix();
-    controls.update();
+  const setFrameVisible = (visible: boolean): void => {
+    frameVisible = visible;
+    if (currentFrame) currentFrame.visible = visible;
   };
 
   const replaceFrame = (model: THREE.Group, isFallback: boolean,
     frameId?: string, rotorCount?: number, motion?: GLTF): THREE.Group => {
+    if (vegaController && vegaController.root !== model) {
+      vegaController.cancel();
+      vegaController = undefined;
+    }
     // Preserve the exported metric scale and materials; only translate the root.
     const bounds = new THREE.Box3().setFromObject(model);
     const center = bounds.getCenter(new THREE.Vector3());
@@ -588,24 +766,19 @@ export function initializeScene(container: HTMLElement, initialRotorCount?: numb
     if (currentFrame) {
       frameMotion?.cancel();
       frameMotion = undefined;
-      clearMotors();
-      clearEscs();
-      clearBatteries();
+      motorController!.clear();
+      escController!.clear();
+      batteryController!.clear();
+      frontPayload!.clear();
+      propGuardController?.reset();
+      cancelFlightDemo();
+      if (cameraPreview.isOpen) cameraPreview.close();
+      requiredElectronics.clear();
+      vegaInternals?.clear();
+      tankController?.clear();
       scene.remove(currentFrame);
       // Cached GLB clones share geometry/materials. Dispose only procedural resources.
-      if (currentIsFallback) {
-        const geometries = new Set<THREE.BufferGeometry>();
-        const materials = new Set<THREE.Material>();
-        currentFrame.traverse((part) => {
-          if (part instanceof THREE.Mesh) {
-            geometries.add(part.geometry);
-            const meshMaterials = Array.isArray(part.material) ? part.material : [part.material];
-            meshMaterials.forEach((material: THREE.Material) => materials.add(material));
-          }
-        });
-        geometries.forEach((geometry) => geometry.dispose());
-        materials.forEach((material) => material.dispose());
-      }
+      if (currentIsFallback) disposeProceduralObject(currentFrame);
     }
     currentFrame = model;
     currentIsFallback = isFallback;
@@ -614,10 +787,10 @@ export function initializeScene(container: HTMLElement, initialRotorCount?: numb
     loadedFrameId = frameId;
     loadedRotorCount = rotorCount;
     scene.add(model);
-    model.visible = true;
+    model.visible = frameVisible;
     modelBounds = new THREE.Box3().setFromObject(model);
     frameModel(true);
-    if (frameAssembled) void mountSelectedEsc(true);
+    if (frameAssembled) void startRequiredThenEsc();
     return model;
   };
 
@@ -626,216 +799,265 @@ export function initializeScene(container: HTMLElement, initialRotorCount?: numb
     frameMotion.finish();
     frameMotion = undefined;
     frameAssembled = true;
-    void mountSelectedEsc(true);
-  };
-
-  const completeEscSelection = (): void => {
-    if (!escMotion) return;
-    escMotion.finish();
-    escMotion = undefined;
-    escStageActive = false;
-    restoreEscPlateMaterials.forEach((restore) => restore());
-    restoreEscPlateMaterials = [];
-    restoreEscCamera?.();
-    restoreEscCamera = undefined;
-    if (continueFrameSequenceAfterEsc) {
-      continueFrameSequenceAfterEsc = false;
-      void mountSelectedBattery(true);
-    } else if (selectedBatteryId && mountedBatteries.length === 0) {
-      void mountSelectedBattery();
-    }
-  };
-
-  const completeBatterySelection = (): void => {
-    if (!batteryMotion) return;
-    batteryMotion.finish();
-    batteryMotion = undefined;
-    if (continueFrameSequenceAfterBattery) {
-      continueFrameSequenceAfterBattery = false;
-      void mountSelectedMotor();
-    }
-  };
-
-  const completeMotorSelection = (): void => {
-    if (!motorMotion) return;
-    motorMotion.finish();
-    motorMotion = undefined;
-    if (mountedMotors.length === 4) {
-      motorAssembled = true;
-      void mountSelectedPropeller();
-    }
-  };
-
-  const completePropellerSelection = (): void => {
-    propellerMotion?.finish();
-    propellerMotion = undefined;
+    void startRequiredThenEsc();
   };
 
   const seekSelectionAnimation = (seconds: number): void => {
     if (frameMotion) {
       frameMotion.seek(seconds);
       if (frameMotion.time >= frameMotion.duration) completeFrameSelection();
-    } else if (escMotion) {
-      escMotion.seek(seconds);
-      if (escMotion.time >= escMotion.duration) completeEscSelection();
-    } else if (batteryMotion) {
-      batteryMotion.seek(seconds);
-      if (batteryMotion.time >= batteryMotion.duration) completeBatterySelection();
-    } else if (motorMotion) {
-      motorMotion.seek(seconds);
-      if (motorMotion.time >= motorMotion.duration) completeMotorSelection();
-    } else if (propellerMotion) {
-      propellerMotion.seek(seconds);
-      if (propellerMotion.time >= propellerMotion.duration) completePropellerSelection();
+    } else if (vegaController?.seek(seconds)) {
+    } else if (escController!.seek(seconds)) {
+    } else if (batteryController!.seek(seconds)) {
+    } else if (motorController!.seek(seconds)) {
+    } else if (propGuardController!.seek(seconds)) {
+    } else if (propellerController!.seek(seconds)) {
+    } else {
+      frontPayload!.seek(seconds);
     }
   };
 
-  const exitAssembly = (): void => {
-    ++assemblyVersion;
-    assemblyMixer?.stopAllAction();
-    if (assemblyMixer && assemblyRoot) assemblyMixer.uncacheRoot(assemblyRoot.children[0]);
-    assemblyActions = [];
-    assemblyMixer = undefined;
-    assemblyDuration = 0;
-    assemblyTime = 0;
-    assemblyRoot?.removeFromParent();
-    assemblyRoot = undefined;
-    if (currentFrame && !currentFrame.parent) scene.add(currentFrame);
-    if (currentFrame) {
-      modelBounds = new THREE.Box3().setFromObject(currentFrame);
-      frameModel(true);
-    }
-    controls.enabled = true;
-    setAssemblyStatus('idle');
+  /**
+   * Play Assembly temporarily removes the modular required electronics so the
+   * presentation asset can supply its own internal parts. Exiting restores the
+   * selected configuration's lower-bay electronics and front payload; the
+   * frame, motors, propellers, ESC and battery remain mounted throughout.
+   */
+  const restoreConfiguratorAfterAssembly = (): void => {
+    const frame = currentFrame;
+    if (!frame || !frameAssembled) return;
+    void (async () => {
+      await requiredElectronics.mount();
+      if (frame !== currentFrame || !frameAssembled) return;
+      if (currentFrameId === VEGA_FRAME_ID) {
+        await vegaInternals!.mountRequired();
+        if (frame !== currentFrame || !frameAssembled) return;
+      }
+      if (frontPayload!.selectedCameraId) {
+        await frontPayload!.mount();
+        if (frontPayload!.stage !== 'idle') await frontPayload!.done;
+      }
+    })();
   };
 
-  const restartAssembly = (): void => {
-    if (!assemblyMixer || assemblyActions.length === 0) return;
-    for (const action of assemblyActions) {
-      action.reset();
-      action.setLoop(THREE.LoopOnce, 1);
-      action.clampWhenFinished = true;
-      action.play();
-    }
-    assemblyMixer.setTime(0);
-    assemblyTime = 0;
-    controls.enabled = false;
-    setAssemblyStatus('playing');
-  };
+  const assemblyController = createAssemblyController({
+    scene,
+    camera,
+    controls,
+    getGroundY: () => grid.position.y,
+    getCurrentFrame: () => currentFrame,
+    getCurrentFrameId: () => currentFrameId,
+    getCurrentRotorCount: () => currentRotorCount,
+    getSelectedCameraId: () => frontPayload!.selectedCameraId,
+    getSelectedGimbalId: () => frontPayload!.selectedGimbalId,
+    setModelBounds: (bounds) => { modelBounds = bounds; },
+    frameModel,
+    cancelFlightDemo,
+    completeFrameSelection,
+    clearRequiredElectronics: requiredElectronics.clear,
+    restoreConfiguration: restoreConfiguratorAfterAssembly,
+    completeEscSelection: () => escController!.completeSelection(),
+    completeBatterySelection: () => batteryController!.completeSelection(),
+    completeMotorSelection: () => motorController!.completeSelection(),
+    completePropellerSelection: () => propellerController!.completeSelection(),
+    completeFrontPayloadSelection: () => frontPayload!.completeSelection(),
+    getEscReady: () => escController!.ready,
+    getBatteryReady: () => batteryController!.ready,
+    getMotorReady: () => motorController!.ready,
+    getPropellerReady: () => propellerController!.ready,
+    assemblyCache,
+    cameraCache,
+    gimbalCache,
+    loadCameraMotionAsset,
+    loadGimbalMotionAsset,
+    loadGimbalCameraMotionAsset,
+    setCameraSelectionDuration: (value) => { frontPayload!.recordCameraDuration(value); },
+    setGimbalSelectionDuration: (value) => { frontPayload!.recordGimbalDuration(value); },
+    setGimbalCameraSelectionDuration: (value) => { frontPayload!.recordGimbalCameraDuration(value); },
+  });
+  assembly = assemblyController;
 
-  const pauseAssembly = (): void => {
-    if (assemblyStatus !== 'playing') return;
-    assemblyActions.forEach((action) => { action.paused = true; });
-    controls.enabled = true;
-    setAssemblyStatus('paused');
-  };
-
-  const resumeAssembly = (): void => {
-    if (assemblyStatus !== 'paused') return;
-    assemblyActions.forEach((action) => { action.paused = false; });
-    controls.enabled = false;
-    setAssemblyStatus('playing');
-  };
-
-  const seekAssembly = (seconds: number): void => {
-    if (!assemblyMixer || !Number.isFinite(seconds)) return;
-    assemblyTime = THREE.MathUtils.clamp(seconds, 0, assemblyDuration);
-    assemblyMixer.setTime(assemblyTime);
-    if (assemblyTime >= assemblyDuration) {
-      controls.enabled = true;
-      setAssemblyStatus('complete');
-    } else if (assemblyStatus === 'complete') {
-      controls.enabled = true;
-      setAssemblyStatus('paused');
-    }
-  };
-
-  const enterAssembly = async (): Promise<boolean> => {
-    const path = resolveAssemblyModel(currentFrameId, currentRotorCount);
-    if (!path) return false;
-    if (assemblyRoot) { restartAssembly(); return true; }
-    const version = ++assemblyVersion;
-    setAssemblyStatus('loading');
-    completeFrameSelection();
-    await escReady;
-    completeEscSelection();
-    await batteryReady;
-    completeBatterySelection();
-    await motorReady;
-    completeMotorSelection();
-    await propellerReady;
-    completePropellerSelection();
-    if (version !== assemblyVersion || !resolveAssemblyModel(currentFrameId, currentRotorCount)) return false;
-    let assetReady = assemblyCache.get(path);
-    if (!assetReady) {
-      assetReady = loadGltfAsset(path).catch((error: unknown) => {
-        assemblyCache.delete(path);
+  const loadFrameTemplate = (path: string): Promise<THREE.Group> => {
+    let templateReady = modelCache.get(path);
+    if (!templateReady) {
+      templateReady = loadDroneModel(path).catch((error: unknown) => {
+        modelCache.delete(path);
         throw error;
       });
-      assemblyCache.set(path, assetReady);
+      modelCache.set(path, templateReady);
     }
-    try {
-      const asset = await assetReady;
-      if (version !== assemblyVersion || !resolveAssemblyModel(currentFrameId, currentRotorCount)) return false;
-      if (asset.animations.length === 0) throw new Error('Assembly GLB has no animation clips.');
-      const instance = asset.scene.clone(true);
-      const wrapper = new THREE.Group();
-      wrapper.name = 'Aster450_AssemblyPresentation';
-      wrapper.add(instance);
-      const mixer = new THREE.AnimationMixer(instance);
-      const actions = asset.animations.map((clip) => mixer.clipAction(clip));
-      const duration = Math.max(...asset.animations.map((clip) => clip.duration));
-      // Fit the whole imported hierarchy by moving only its wrapper. Children
-      // retain every Blender animation transform.
-      actions.forEach((action) => action.play());
-      mixer.setTime(duration);
-      instance.updateMatrixWorld(true);
-      const finalBounds = new THREE.Box3().setFromObject(instance);
-      const center = finalBounds.getCenter(new THREE.Vector3());
-      wrapper.position.set(-center.x, grid.position.y + 0.01 - finalBounds.min.y, -center.z);
-      mixer.setTime(0);
-      wrapper.updateMatrixWorld(true);
-      const initialBounds = new THREE.Box3().setFromObject(wrapper);
-      finalBounds.translate(wrapper.position);
-      initialBounds.union(finalBounds);
-      if (currentFrame) scene.remove(currentFrame);
-      scene.add(wrapper);
-      assemblyRoot = wrapper;
-      assemblyMixer = mixer;
-      assemblyActions = actions;
-      assemblyDuration = duration;
-      modelBounds = initialBounds;
-      frameModel(true);
-      restartAssembly();
-      return true;
-    } catch (error) {
-      if (version !== assemblyVersion) return false;
-      console.error(`Assembly GLB "${path}" could not be loaded.`, error);
-      controls.enabled = true;
-      setAssemblyStatus('error');
-      return false;
-    }
+    return templateReady;
   };
 
   const setDroneFrame = (rotorCount: number | undefined, frameId?: string): Promise<THREE.Group | undefined> => {
     const model = resolveFrameModel(frameId, rotorCount);
     const { path } = model;
     const count = model.rotorCount ?? 4;
-    if (assemblyRoot || assemblyStatus === 'loading') exitAssembly();
+    if (assemblyController.isActiveOrLoading()) assemblyController.exit(false);
     currentFrameId = frameId;
     currentRotorCount = model.rotorCount;
-    if (requestedModelPath === path) return modelReady;
+    // Only the VEGA frame supports the conceptual coaxial architecture.
+    if (frameId !== VEGA_FRAME_ID) currentPropulsionArchitecture = 'standard';
+
+    if (frameId === VEGA_FRAME_ID) {
+      // VEGA never uses the Aster front-payload/gimbal controller.
+      frontPayload!.resetSelection();
+      const target = vegaStateForRotorCount(model.rotorCount);
+      const isActiveVega = Boolean(
+        vegaController
+        && currentFrame === vegaController.root
+        && currentFrame.parent === scene,
+      );
+      if (isActiveVega && vegaController) {
+        // Rotor-count changes reuse the persistent VEGA frame: shared chassis,
+        // landing gear and payload cradle stay stationary while shell/arms animate.
+        ++requestVersion;
+        requestedModelPath = VEGA_MODEL_KEY;
+        clearAllAssetFailures();
+        motorController!.invalidate();
+        frameMotion?.cancel();
+        frameMotion = undefined;
+        frameAssembled = true;
+        motorController!.clear();
+        escController!.clear();
+        batteryController!.clear();
+        frontPayload!.clear();
+        cancelFlightDemo();
+        requiredElectronics.clear();
+        vegaInternals?.cancelAnimation();
+        if (vegaController.target !== target) {
+          vegaController.setTarget(target);
+          lastFrameMotionDuration = vegaController.duration;
+        }
+        loadedFrameId = frameId;
+        loadedRotorCount = model.rotorCount;
+        loadedModelPath = VEGA_MODEL_KEY;
+        // Re-install the selected motor family on the new active arm layout
+        // (quad = 4, hexa = 6; core = none) without rebuilding the VEGA frame.
+        void vegaInternals?.refreshLayout();
+        void motorController!.remount();
+        modelReady = Promise.resolve(vegaController.root);
+        return modelReady;
+      }
+
+      if (vegaController) {
+        vegaController.cancel();
+        vegaController = undefined;
+      }
+      requestedModelPath = VEGA_MODEL_KEY;
+      const version = ++requestVersion;
+      clearAllAssetFailures();
+      motorController!.invalidate();
+      frameMotion?.cancel();
+      frameMotion = undefined;
+      frameAssembled = true;
+      motorController!.clear();
+      escController!.clear();
+      batteryController!.clear();
+      frontPayload!.clear();
+      cancelFlightDemo();
+      requiredElectronics.clear();
+      vegaInternals?.clear();
+      tankController?.clear();
+      const label = 'the selected frame model';
+      const token = beginAssetLoad('frame', label);
+      const vegaCorePath = resolveFrameModel(VEGA_FRAME_ID, undefined).path;
+      const vegaQuadPath = resolveFrameModel(VEGA_FRAME_ID, 4).path;
+      const vegaHexaPath = resolveFrameModel(VEGA_FRAME_ID, 6).path;
+      modelReady = Promise.all([
+        loadFrameTemplate(vegaCorePath),
+        loadFrameTemplate(vegaQuadPath),
+        loadFrameTemplate(vegaHexaPath),
+      ]).then(([coreTemplate, quadTemplate, hexaTemplate]) => {
+        if (version !== requestVersion) {
+          finishAssetLoad('frame', token);
+          return undefined;
+        }
+        let controller: VegaFrameController;
+        try {
+          controller = createVegaFrameController(
+            { core: coreTemplate, quad: quadTemplate, hexa: hexaTemplate },
+            target,
+          );
+        } catch (error) {
+          failAssetLoad('frame', token, label, error, () => {
+            void setDroneFrame(currentRotorCount, currentFrameId);
+          });
+          console.warn('VEGA component assembly unavailable; using the procedural fallback.', error);
+          requestedModelPath = undefined;
+          const replaced = replaceFrame(
+            createDroneModel(count), true, currentFrameId, currentRotorCount,
+          );
+          loadedModelPath = path;
+          return replaced;
+        }
+        finishAssetLoad('frame', token);
+        vegaController = controller;
+        lastFrameMotionDuration = 0;
+        const replaced = replaceFrame(
+          controller.root, false, currentFrameId, currentRotorCount,
+        );
+        loadedModelPath = VEGA_MODEL_KEY;
+        void vegaInternals!.mountRequired();
+        void motorController!.remount();
+        return replaced;
+      }, (error: unknown) => {
+        if (version !== requestVersion) {
+          finishAssetLoad('frame', token);
+          return undefined;
+        }
+        failAssetLoad('frame', token, label, error, () => {
+          void setDroneFrame(currentRotorCount, currentFrameId);
+        });
+        console.warn(`Frame GLB "${path}" unavailable; using the ${count}-rotor procedural fallback.`, error);
+        requestedModelPath = undefined;
+        if (vegaController) {
+          vegaController.cancel();
+          vegaController = undefined;
+        }
+        const replaced = replaceFrame(
+          createDroneModel(count), true, currentFrameId, currentRotorCount,
+        );
+        loadedModelPath = path;
+        return replaced;
+      });
+      return modelReady;
+    }
+
+    // Leaving VEGA cancels any running modular transition before loading the
+    // replacement frame. The old VEGA group is removed by replaceFrame.
+    if (vegaController) {
+      vegaController.cancel();
+      vegaController = undefined;
+    }
+    if (requestedModelPath === path) {
+      // Reuse the same asset (for example VEGA preview -> Quad layout) and keep
+      // the logical frame/layout metadata current once it is displayed.
+      if (loadedModelPath === path && currentFrame) {
+        loadedFrameId = frameId;
+        loadedRotorCount = model.rotorCount;
+      }
+      return modelReady;
+    }
 
     requestedModelPath = path;
     const version = ++requestVersion;
-    ++motorVersion;
+    clearAllAssetFailures();
+    motorController!.invalidate();
     frameMotion?.cancel();
     frameMotion = undefined;
     frameAssembled = true;
-    clearMotors();
-    clearEscs();
-    clearBatteries();
+    motorController!.clear();
+    escController!.clear();
+    batteryController!.clear();
+    frontPayload!.clear();
+    cancelFlightDemo();
+    requiredElectronics.clear();
+    vegaInternals?.clear();
+    tankController?.clear();
     let templateReady = modelCache.get(path);
+    const label = 'the selected frame model';
+    const token = beginAssetLoad('frame', label);
     if (!templateReady) {
       templateReady = loadDroneModel(path).then((template) => {
         const missing = model.anchors?.filter((name) => !template.getObjectByName(name)) ?? [];
@@ -852,7 +1074,11 @@ export function initializeScene(container: HTMLElement, initialRotorCount?: numb
     }
 
     modelReady = templateReady.then(async (template) => {
-      if (version !== requestVersion) return undefined;
+      if (version !== requestVersion) {
+        finishAssetLoad('frame', token);
+        return undefined;
+      }
+      finishAssetLoad('frame', token);
       let motion: GLTF | undefined;
       if (frameId === 'frame-aster-450' && model.rotorCount === 4) {
         try {
@@ -863,12 +1089,24 @@ export function initializeScene(container: HTMLElement, initialRotorCount?: numb
       }
       if (version !== requestVersion) return undefined;
       // Transform the instance, keeping the cached Blender template untouched.
-      return replaceFrame(template.clone(true), false, frameId, model.rotorCount, motion);
+      const replaced = replaceFrame(
+        template.clone(true), false, currentFrameId, currentRotorCount, motion,
+      );
+      loadedModelPath = path;
+      return replaced;
     }, (error: unknown) => {
-      if (version !== requestVersion) return undefined;
+      if (version !== requestVersion) {
+        finishAssetLoad('frame', token);
+        return undefined;
+      }
+      failAssetLoad('frame', token, label, error, () => {
+        void setDroneFrame(currentRotorCount, currentFrameId);
+      });
       console.warn(`Frame GLB "${path}" unavailable; using the ${count}-rotor procedural fallback.`, error);
       requestedModelPath = undefined;
-      return replaceFrame(createDroneModel(count), true, frameId, model.rotorCount);
+      const replaced = replaceFrame(createDroneModel(count), true, currentFrameId, currentRotorCount);
+      loadedModelPath = path;
+      return replaced;
     });
     return modelReady;
   };
@@ -884,7 +1122,8 @@ export function initializeScene(container: HTMLElement, initialRotorCount?: numb
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     renderer.setSize(width, height, false);
-    frameModel();
+    cameraPreview.resize();
+    if (!flightDemo.isActive && !isAnyFieldDemoActive() && autoFrameOnResize) frameModel();
   };
 
   const resizeObserver = new ResizeObserver(resizeScene);
@@ -894,49 +1133,232 @@ export function initializeScene(container: HTMLElement, initialRotorCount?: numb
   const clock = new THREE.Clock();
   const animate = (): void => {
     const delta = Math.min(clock.getDelta(), 0.1);
-    if (assemblyStatus === 'playing' && assemblyMixer) {
-      assemblyMixer.update(delta);
-      assemblyTime = Math.min(assemblyDuration, assemblyTime + delta);
-      if (assemblyTime >= assemblyDuration) {
-        assemblyMixer.setTime(assemblyDuration);
-        controls.enabled = true;
-        setAssemblyStatus('complete');
-      }
-    } else if (!assemblyRoot && assemblyStatus !== 'loading') {
+    requiredElectronics.update(delta);
+    flightDemo.update(delta);
+    vegaFieldDemo?.update(delta);
+    vegaMultispectralDemo?.update(delta);
+    syncVegaMultispectralExtension();
+    if (!assemblyController.update(delta) && !assemblyController.isActive()
+      && assemblyController.status !== 'loading') {
       if (frameMotion && frameMotion.update(delta)) completeFrameSelection();
-      if (escMotion && escMotion.update(delta)) completeEscSelection();
-      if (batteryMotion && batteryMotion.update(delta)) completeBatterySelection();
-      if (motorMotion && motorMotion.update(delta)) completeMotorSelection();
-      if (propellerMotion && propellerMotion.update(delta)) completePropellerSelection();
+      vegaController?.update(delta);
+      vegaInternals?.update(delta);
+      escController!.update(delta);
+      batteryController!.update(delta);
+      motorController!.update(delta);
+      propGuardController!.update(delta);
+      propellerController!.update(delta);
+      frontPayload!.update(delta);
+      tankController?.update(delta);
     }
+    for (const listener of [...frameUpdateListeners]) listener(delta);
     controls.update();
-    renderer.render(scene, camera);
+    if (cameraBounds && !isAnyFieldDemoActive()) {
+      const clampedX = THREE.MathUtils.clamp(camera.position.x, cameraBounds.min.x, cameraBounds.max.x);
+      const clampedY = THREE.MathUtils.clamp(camera.position.y, cameraBounds.min.y, cameraBounds.max.y);
+      const clampedZ = THREE.MathUtils.clamp(camera.position.z, cameraBounds.min.z, cameraBounds.max.z);
+      if (clampedX !== camera.position.x || clampedY !== camera.position.y || clampedZ !== camera.position.z) {
+        camera.position.set(clampedX, clampedY, clampedZ);
+        camera.lookAt(controls.target);
+      }
+    }
+    if (!cameraPreview.isExpanded) renderer.render(scene, camera);
+    cameraPreview.render(renderer, scene);
   };
 
   renderer.setAnimationLoop(animate);
 
+  const schedulePreviewWarmup = (): void => {
+    if (!frontPayload?.selectedCameraId) return;
+    const run = (): void => { void cameraPreview.warmup(renderer, scene); };
+    const idle = (window as unknown as {
+      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => void;
+    }).requestIdleCallback;
+    if (idle) idle(run, { timeout: 2000 });
+    else window.setTimeout(run, 250);
+  };
+
+  const setFrontPayloadWithWarmup = async (
+    cameraId?: string,
+    gimbalId?: string,
+  ): Promise<void> => {
+    if (currentFrameId === VEGA_FRAME_ID) {
+      // VEGA owns its integrated front RGB camera through the required
+      // electronics sequence; it must never be routed through the Aster
+      // front-payload/gimbal controller.
+      frontPayload!.resetSelection();
+      return;
+    }
+    const result = await frontPayload!.set(cameraId, gimbalId);
+    if (!cameraId) return result;
+    await frontPayload!.done;
+    // A payload selected while required electronics are still mounting is
+    // queued by the frame chain. Wait for that mount before compiling the
+    // preview so the camera/gimbal materials are part of the warm-up.
+    for (let attempt = 0; attempt < 60; attempt++) {
+      if (frontPayload!.selectedCameraId !== cameraId
+        || frontPayload!.cameraAssembled
+        || frontPayload!.gimbalAssembled) break;
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 50));
+    }
+    if (frontPayload!.selectedCameraId === cameraId) schedulePreviewWarmup();
+    return result;
+  };
+
   return {
-    scene, camera, renderer, controls, setDroneFrame, setSelectedEsc, setSelectedBattery, setSelectedMotor, setSelectedPropeller,
-    enterAssembly, pauseAssembly, resumeAssembly, restartAssembly, seekAssembly, exitAssembly,
-    seekSelectionAnimation,
-    onAssemblyStatusChange(listener: (status: AssemblyStatus) => void) {
-      assemblyListener = listener;
-      listener(assemblyStatus);
+    scene, camera, renderer, controls, grid, cameraPreview, setDroneFrame, setFrameVisible,
+    getCurrentFrame: () => currentFrame,
+    resetFrameView: () => frameModel(true),
+    setAutoFrameOnResize: (enabled: boolean) => { autoFrameOnResize = enabled; },
+    setCameraBounds: (bounds?: THREE.Box3) => { cameraBounds = bounds?.clone(); },
+    addUpdateListener(listener: (deltaSeconds: number) => void) {
+      frameUpdateListeners.add(listener);
+      return () => { frameUpdateListeners.delete(listener); };
     },
-    get assemblyStatus() { return assemblyStatus; },
-    get assemblyDuration() { return assemblyDuration; },
-    get assemblyTime() { return assemblyTime; },
+    setSelectedEsc, setSelectedBattery, setSelectedMotor,
+    setSelectedPropeller,
+    showInternals, closeInternals, toggleInternals,
+    raiseCover, lowerCover, toggleCover, cancelShellAnimation,
+    openVegaRgbPreview, closeVegaRgbPreview, toggleVegaRgbPreview,
+    openRgbPreview: openVegaRgbPreview,
+    closeRgbPreview: closeVegaRgbPreview,
+    toggleRgbPreview: toggleVegaRgbPreview,
+    setVegaCameraTilt, nudgeVegaCameraTilt, setVegaCameraTiltSweep, toggleVegaCameraTiltSweep,
+    setRgbCameraTilt: setVegaCameraTilt,
+    setRgbCameraTiltSweep: setVegaCameraTiltSweep,
+    toggleRgbCameraTiltSweep: toggleVegaCameraTiltSweep,
+    get vegaPreviewAvailable() { return isVegaPreviewAvailable(); },
+    get vegaPreviewOpen() {
+      return currentFrameId === VEGA_FRAME_ID && cameraPreview.isOpen;
+    },
+    get vegaCameraTiltAvailable() { return isVegaCameraTiltAvailable(); },
+    get vegaCameraTilt() { return vegaInternals?.getFrontCameraTilt() ?? 0; },
+    get vegaCameraTiltTarget() { return vegaInternals?.getFrontCameraTiltTarget() ?? 0; },
+    get vegaCameraTiltSweep() {
+      return isVegaCameraTiltAvailable()
+        && (vegaInternals?.isFrontCameraTiltSweepEnabled() ?? false);
+    },
+    get rgbPreviewAvailable() { return isVegaPreviewAvailable(); },
+    get rgbPreviewOpen() {
+      return currentFrameId === VEGA_FRAME_ID && cameraPreview.isOpen;
+    },
+    get rgbCameraTiltAvailable() { return isVegaCameraTiltAvailable(); },
+    get rgbCameraTilt() { return vegaInternals?.getFrontCameraTiltTarget() ?? 0; },
+    get rgbCameraTiltSweep() {
+      return isVegaCameraTiltAvailable()
+        && (vegaInternals?.isFrontCameraTiltSweepEnabled() ?? false);
+    },
+    get vegaFrontCameraRoot() { return vegaInternals?.getFrontCameraRoot(); },
+    get vegaFrontCameraLensAnchor() { return vegaInternals?.getFrontCameraLensAnchor(); },
+    get internalsAvailable() {
+      return currentFrameId === VEGA_FRAME_ID;
+    },
+    get internalsOpen() { return vegaInternals?.isOpen() ?? false; },
+    get coverOpen() { return vegaInternals?.isOpen() ?? false; },
+    get internalsActive() { return vegaInternals?.isActive() ?? false; },
+    get shellAnimating() { return vegaInternals?.isShellAnimating() ?? false; },
+    get vegaInternalsReady() { return vegaInternals?.ready ?? Promise.resolve(); },
+    setSelectedCamera: (cameraId?: string) => setFrontPayloadWithWarmup(
+      cameraId, frontPayload!.selectedGimbalId,
+    ),
+    setSelectedGimbal: (gimbalId?: string) => setFrontPayloadWithWarmup(
+      frontPayload!.selectedCameraId, gimbalId,
+    ),
+    setFrontPayload: setFrontPayloadWithWarmup, setSelectedLiDAR, setSelectedThermalCamera,
+    setSelectedMultispectralCamera,
+    setSelectedAgriculturalModule, setTankLiquidMass,
+    enterAssembly: assemblyController.enter, pauseAssembly: assemblyController.pause,
+    resumeAssembly: assemblyController.resume, restartAssembly: assemblyController.restart,
+    seekAssembly: assemblyController.seek, exitAssembly: assemblyController.exit,
+    seekSelectionAnimation, resize: resizeScene,
+    startFlightDemo, cancelFlightDemo, pauseFlightDemo, resumeFlightDemo, seekFlightDemo,
+    getFlightDemoAvailability,
+    stepFlightDemo: flightDemo.update,
+    onFlightDemoStateChange(listener: (state: FlightDemoState) => void) {
+      flightDemo.onStateChange(listener);
+    },
+    startVegaFieldDemo, cancelVegaFieldDemo, pauseVegaFieldDemo, resumeVegaFieldDemo,
+    restartVegaFieldDemo, seekVegaFieldDemo, toggleVegaFieldDemoPreviewExpanded,
+    getVegaFieldDemoAvailability,
+    onVegaFieldDemoStateChange(listener: (state: VegaFieldDemoState) => void) {
+      return vegaFieldDemo?.onStateChange(listener) ?? (() => undefined);
+    },
+    get vegaFieldDemoState(): VegaFieldDemoState | undefined {
+      return vegaFieldDemo?.state;
+    },
+    get vegaFieldDemoActive() { return vegaFieldDemo?.active ?? false; },
+    get vegaFieldDemoCompleted() { return vegaFieldDemo?.completed ?? false; },
+    get vegaFieldDemoRoot() { return vegaFieldDemo?.root; },
+    startVegaMultispectralDemo, cancelVegaMultispectralDemo, pauseVegaMultispectralDemo,
+    resumeVegaMultispectralDemo, restartVegaMultispectralDemo, seekVegaMultispectralDemo,
+    toggleVegaMultispectralPreviewExpanded, setVegaMultispectralCameraMode,
+    toggleVegaMultispectralCameraMode, getVegaMultispectralDemoAvailability,
+    projectVegaFieldPoint,
+    onVegaMultispectralDemoStateChange(listener: (state: MultispectralDemoState) => void) {
+      return vegaMultispectralDemo?.onStateChange(listener) ?? (() => undefined);
+    },
+    get vegaMultispectralDemoState(): MultispectralDemoState | undefined {
+      return vegaMultispectralDemo?.state;
+    },
+    get vegaMultispectralDemoActive() { return vegaMultispectralDemo?.active ?? false; },
+    get vegaMultispectralDemoCompleted() { return vegaMultispectralDemo?.completed ?? false; },
+    get vegaMultispectralDemoRoot() { return vegaMultispectralDemo?.root; },
+    get vegaMultispectralExtensionRoot() { return multispectralExtension?.root; },
+    get vegaTankRoot() { return tankController?.root; },
+    get vegaTankMountedId() { return tankController?.mountedId; },
+    get vegaTankAnimating() { return tankController?.isAnimating ?? false; },
+    get vegaTankDuration() { return tankController?.duration ?? 0; },
+    get vegaTankAnimationCount() { return tankController?.animationCount ?? 0; },
+    get vegaTankLiquidFillFraction() { return tankController?.liquidFillFraction ?? 0; },
+    get vegaTankLiquidSurfaceY() { return tankController?.liquidSurfaceY; },
+    get vegaTankLiquidVisible() { return tankController?.liquidVisible ?? false; },
+    get vegaTankReady() { return tankController?.ready ?? Promise.resolve(); },
+    onAssemblyStatusChange(listener: (status: AssemblyStatus) => void) {
+      assemblyController.onStatusChange(listener);
+    },
+    get assemblyStatus() { return assemblyController.status; },
+    get assemblyDuration() { return assemblyController.duration; },
+    get assemblyTime() { return assemblyController.time; },
+    get assemblyBaseDuration() { return assemblyController.baseDuration; },
+    get assemblyPayloadStart() { return assemblyController.payloadStart; },
+    get assemblyPayloadMode() { return assemblyController.payloadMode; },
+    get assemblyPayloadStage() { return assemblyController.payloadStage; },
+    get assemblyPayloadActive() { return assemblyController.payloadActive; },
     get modelReady() { return modelReady; },
-    get motorReady() { return motorReady; },
-    get escReady() { return escReady; },
-    get batteryReady() { return batteryReady; },
-    get propellerReady() { return propellerReady; },
-    get selectionAnimationPhase() { return frameMotion ? 'frame' : escMotion ? 'esc' : batteryMotion ? 'battery' : motorMotion ? 'motor' : propellerMotion ? 'propeller' : 'idle'; },
-    get selectionAnimationTime() { return frameMotion?.time ?? escMotion?.time ?? batteryMotion?.time ?? motorMotion?.time ?? propellerMotion?.time ?? 0; },
+    get motorReady() { return motorController!.ready; },
+    get escReady() { return escController!.ready; },
+    get batteryReady() { return batteryController!.ready; },
+    get propellerReady() { return propellerController!.ready; },
+    get propGuardReady() { return propGuardController!.ready; },
+    get propGuardActive() { return propGuardController!.hasSelected(); },
+    get cameraReady() { return frontPayload!.ready; },
+    get gimbalReady() { return frontPayload!.ready; },
+    get flightDemoState() { return flightDemo.state; },
+    get flightDemoActive() { return flightDemo.isActive; },
+    get flightDemoType() { return flightDemo.activeType; },
+    get flightDemoPhase() { return flightDemo.activePhase; },
+    get flightDemoRoot() { return flightDemo.activeRoot; },
+    get flightDemoEnvironment() { return flightDemo.environment; },
+    get flightDemoTargetCenter() { return flightDemo.activeTargetCenter; },
+    get lidarTelemetry() { return flightDemo.lidarTelemetry; },
+    get cameraAssembled() { return frontPayload!.cameraAssembled; },
+    get gimbalAssembled() { return frontPayload!.gimbalAssembled; },
+    get frontPayloadMode() { return frontPayload!.mode; },
+    get requiredElectronicsReady() { return requiredElectronics.ready; },
+    get requiredElectronicsActive() { return requiredElectronics.isActive(); },
+    get requiredElectronicsStage() { return requiredElectronics.stage; },
+    get selectionAnimationPhase() { return frameMotion || vegaController?.isAnimating ? 'frame' : escController?.motion ? 'esc' : batteryController?.motion ? 'battery' : motorController?.motion ? 'motor' : propGuardController?.motion ? 'prop-guard' : propellerController?.motion ? 'propeller' : frontPayload?.gimbalMotion ? 'gimbal' : frontPayload?.gimbalCameraMotion ? 'gimbal-camera' : frontPayload?.cameraMotion ? 'camera' : 'idle'; },
+    get selectionAnimationTime() { return frameMotion?.time ?? vegaController?.time ?? escController?.motion?.time ?? batteryController?.motion?.time ?? motorController?.motion?.time ?? propGuardController?.motion?.time ?? propellerController?.motion?.time ?? frontPayload?.gimbalMotion?.time ?? frontPayload?.gimbalCameraMotion?.time ?? frontPayload?.cameraMotion?.time ?? 0; },
     get frameSelectionDuration() { return lastFrameMotionDuration; },
-    get motorSelectionDuration() { return lastMotorMotionDuration; },
-    get escSelectionDuration() { return lastEscMotionDuration; },
-    get batterySelectionDuration() { return lastBatteryMotionDuration; },
-    get propellerSelectionDuration() { return lastPropellerMotionDuration; },
+    get vegaFrameState() { return vegaController?.target; },
+    get vegaVisibleArmCount() { return vegaController?.getVisibleArmCount() ?? 0; },
+    get motorSelectionDuration() { return motorController!.duration; },
+    get escSelectionDuration() { return escController!.duration; },
+    get batterySelectionDuration() { return batteryController!.duration; },
+    get propellerSelectionDuration() { return propellerController!.duration; },
+    get propGuardSelectionDuration() { return propGuardController!.duration; },
+    get cameraSelectionDuration() { return frontPayload!.cameraDuration; },
+    get gimbalSelectionDuration() { return frontPayload!.gimbalDuration; },
+    get gimbalCameraSelectionDuration() { return frontPayload!.gimbalCameraDuration; },
   };
 }
