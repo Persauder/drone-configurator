@@ -1,4 +1,6 @@
+import { resolvePropellerGuard } from '../data/propellerGuards';
 import { calculateCurrentAndPower, calculateRequiredVoltageRange, calculateThrustToWeight, calculateTotalMass } from './calculator';
+import { isCoaxialConcept } from './propulsionArchitecture';
 import type { DroneConfiguration } from './types';
 
 export type ValidationLevel = 'valid' | 'warning' | 'error';
@@ -28,6 +30,15 @@ export function validateFrameLimits(
     });
   }
 
+  const tank = configuration.agriculturalModule;
+  if (tank && tank.capacityL !== undefined && configuration.payloadKg > tank.capacityL + 1e-9) {
+    messages.push({
+      level: 'error',
+      code: 'tank-capacity-exceeded',
+      message: `Liquid volume exceeds the selected ${tank.name} capacity (${configuration.payloadKg.toFixed(1)} L / ${tank.capacityL} L).`,
+    });
+  }
+
   const propeller = configuration.propeller;
 
   if (propeller && propeller.diameterInch > frame.maxPropellerDiameterInch) {
@@ -40,7 +51,7 @@ export function validateFrameLimits(
 
   const totalMass = calculateTotalMass(configuration);
 
-  if (totalMass > frame.maxTakeoffWeightKg) {
+  if (totalMass !== undefined && totalMass > frame.maxTakeoffWeightKg) {
     messages.push({
       level: 'error',
       code: 'frame-mtow-exceeded',
@@ -96,10 +107,12 @@ export function validateVoltageRequirements(
 export function validateCurrentRequirements(
   configuration: DroneConfiguration,
 ): ValidationMessage[] {
+  if (isCoaxialConcept(configuration)) return [];
   const messages: ValidationMessage[] = [];
   const { motor, esc, battery } = configuration;
 
-  if (motor && esc && motor.maxCurrent > esc.continuousCurrent) {
+  if (motor && esc && motor.maxCurrent !== undefined
+    && motor.maxCurrent > esc.continuousCurrent) {
     messages.push({
       level: 'error',
       code: 'esc-continuous-current-too-low',
@@ -158,13 +171,78 @@ export function validateThrustToWeight(
   return [];
 }
 
+export function validatePropellerLoad(
+  configuration: DroneConfiguration,
+): ValidationMessage[] {
+  const propeller = configuration.propeller;
+
+  if (!propeller || propeller.bladeCount <= 2) {
+    return [];
+  }
+
+  return [{
+    level: 'warning',
+    code: 'propeller-three-blade-load',
+    message: 'Three-blade propellers increase motor and ESC load. Electrical compatibility by blade count is not modelled; verify current and thermal limits.',
+  }];
+}
+
+export function validateGuardedPropeller(
+  configuration: DroneConfiguration,
+): ValidationMessage[] {
+  const propeller = configuration.propeller;
+  const guardId = propeller?.guardId;
+
+  if (!propeller || !guardId) return [];
+
+  const messages: ValidationMessage[] = [];
+  const guard = resolvePropellerGuard(guardId);
+
+  if (!guard) {
+    messages.push({
+      level: 'error',
+      code: 'prop-guard-model-invalid',
+      message: 'The selected guarded propeller references an unknown guard model.',
+    });
+    return messages;
+  }
+
+  if (configuration.frame?.id !== 'frame-aster-450') {
+    messages.push({
+      level: 'error',
+      code: 'prop-guard-frame-incompatible',
+      message: 'Guarded propeller variants are only validated for the Aster 450 frame.',
+    });
+  }
+
+  const nominalTipRadiusMm = (propeller.diameterInch * 25.4) / 2;
+  if (guard.innerDiameterMm / 2 - nominalTipRadiusMm < 3) {
+    messages.push({
+      level: 'error',
+      code: 'prop-guard-propeller-incompatible',
+      message: 'The selected guard is too small for this propeller diameter.',
+    });
+  }
+
+  return messages;
+}
+
 export function validateConfiguration(
   configuration: DroneConfiguration,
 ): ValidationMessage[] {
+  if (isCoaxialConcept(configuration)) {
+    return [{
+      level: 'warning',
+      code: 'coaxial-concept-unavailable',
+      message: 'Coaxial motor configuration is a conceptual visual configuration. Mass, thrust, thrust-to-weight, power, current, voltage, flight time and electrical compatibility are not calculated until supporting data exists.',
+    }];
+  }
   return [
     ...validateFrameLimits(configuration),
     ...validateVoltageRequirements(configuration),
     ...validateCurrentRequirements(configuration),
     ...validateThrustToWeight(configuration),
+    ...validatePropellerLoad(configuration),
+    ...validateGuardedPropeller(configuration),
   ];
 }

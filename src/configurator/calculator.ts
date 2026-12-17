@@ -1,4 +1,62 @@
+import { resolvePropellerGuard } from '../data/propellerGuards';
+import { isCoaxialConcept } from './propulsionArchitecture';
 import type { DroneConfiguration, ESC } from './types';
+
+export interface MassAccountingStatus {
+  /** True when every installed component contributing mass has a valid mass. */
+  readonly complete: boolean;
+  /** Names of installed components with unavailable/missing mass data. */
+  readonly missing: readonly string[];
+  /** Names of mass inputs that are documented estimates/assumptions. */
+  readonly estimated: readonly string[];
+}
+
+function validMass(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+/**
+ * Reports whether mass accounting is complete. Missing catalog mass inputs are
+ * excluded from numeric totals (never invented) and must be surfaced in UI.
+ */
+export function getMassAccountingStatus(
+  configuration: DroneConfiguration,
+): MassAccountingStatus {
+  const missing: string[] = [];
+  const estimated: string[] = [];
+  const rotorCount = getRotorCount(configuration);
+  const check = (
+    label: string,
+    value: number | undefined,
+    isEstimated = false,
+  ): void => {
+    if (value === undefined || !Number.isFinite(value) || value < 0) {
+      missing.push(label);
+    } else if (isEstimated) {
+      estimated.push(label);
+    }
+  };
+  if (configuration.frame) check('Frame', configuration.frame.weightKg);
+  if (configuration.motor) check('Motor', configuration.motor.weightKg);
+  if (configuration.propeller) check('Propeller', configuration.propeller.weightKg);
+  if (configuration.esc) check('ESC', configuration.esc.weightKg);
+  if (configuration.battery) check('Battery', configuration.battery.weightKg);
+  for (const component of configuration.electronics) {
+    check(component.name, component.weightKg);
+  }
+  if (configuration.agriculturalModule) {
+    check(
+      `${configuration.agriculturalModule.name} empty mass`,
+      configuration.agriculturalModule.emptyMassKg,
+      configuration.agriculturalModule.massEstimated === true,
+    );
+  }
+  if (rotorCount === undefined && configuration.motor) {
+    // Motor count is unknown without a rotor/arm layout; mass is incomplete.
+    if (!missing.includes('Motor count')) missing.push('Motor count');
+  }
+  return { complete: missing.length === 0, missing, estimated };
+}
 
 export const BATTERY_RESERVE_RATIO = 0.20;
 
@@ -10,7 +68,7 @@ export interface VoltageRange {
 export interface CurrentPowerCalculations {
   motorAverageCurrent?: number;
   motorMaxCurrent?: number;
-  electronicsPowerW: number;
+  electronicsPowerW?: number;
   electronicsCurrent?: number;
   totalAverageCurrent?: number;
   totalMaxCurrent?: number;
@@ -18,7 +76,7 @@ export interface CurrentPowerCalculations {
 }
 
 export interface BasicPerformanceSummary {
-  totalMassKg: number;
+  totalMassKg?: number;
   requiredVoltageMin?: number;
   requiredVoltageMax?: number;
   averageCurrentA?: number;
@@ -55,20 +113,24 @@ function calculateElectronicsPowerW(configuration: DroneConfiguration): number {
   );
 }
 
-export function calculateTotalMass(configuration: DroneConfiguration): number {
+export function calculateTotalMass(configuration: DroneConfiguration): number | undefined {
+  if (isCoaxialConcept(configuration)) return undefined;
   const rotorCount = getRotorCount(configuration) ?? 0;
 
   const electronicsMass = configuration.electronics.reduce(
     (total, component) => total + validNonNegative(component.weightKg),
     0,
   );
+  const propellerGuard = resolvePropellerGuard(configuration.propeller?.guardId);
 
   const totalMass = validNonNegative(configuration.frame?.weightKg)
     + validNonNegative(configuration.motor?.weightKg) * rotorCount
     + validNonNegative(configuration.propeller?.weightKg) * rotorCount
+    + validNonNegative(propellerGuard?.weightKg) * rotorCount
     + validNonNegative(configuration.esc?.weightKg) * calculateEscQuantity(configuration.esc, getRotorCount(configuration))
     + electronicsMass
     + validNonNegative(configuration.battery?.weightKg)
+    + validMass(configuration.agriculturalModule?.emptyMassKg)
     + validNonNegative(configuration.payloadKg);
 
   return Number.isFinite(totalMass) ? totalMass : 0;
@@ -77,17 +139,20 @@ export function calculateTotalMass(configuration: DroneConfiguration): number {
 export function calculateTotalThrustKg(
   configuration: DroneConfiguration,
 ): number | undefined {
+  if (isCoaxialConcept(configuration)) return undefined;
   const motor = configuration.motor;
   const rotorCount = getRotorCount(configuration);
+  const maxThrustKg = motor?.maxThrustKg;
 
   if (!motor
     || rotorCount === undefined
-    || !Number.isFinite(motor.maxThrustKg)
-    || motor.maxThrustKg <= 0) {
+    || maxThrustKg === undefined
+    || !Number.isFinite(maxThrustKg)
+    || maxThrustKg <= 0) {
     return undefined;
   }
 
-  const totalThrustKg = motor.maxThrustKg * rotorCount;
+  const totalThrustKg = maxThrustKg * rotorCount;
   return Number.isFinite(totalThrustKg) && totalThrustKg > 0
     ? totalThrustKg
     : undefined;
@@ -99,7 +164,7 @@ export function calculateThrustToWeight(
   const totalThrustKg = calculateTotalThrustKg(configuration);
   const totalMassKg = calculateTotalMass(configuration);
 
-  if (totalThrustKg === undefined || totalMassKg <= 0) {
+  if (totalThrustKg === undefined || totalMassKg === undefined || totalMassKg <= 0) {
     return undefined;
   }
 
@@ -112,9 +177,11 @@ export function calculateThrustToWeight(
 export function calculateRequiredVoltageRange(
   configuration: DroneConfiguration,
 ): VoltageRange | undefined {
+  if (isCoaxialConcept(configuration)) return undefined;
   const { motor, esc } = configuration;
 
-  if (!motor || !esc) {
+  if (!motor || !esc
+    || motor.minVoltage === undefined || motor.maxVoltage === undefined) {
     return undefined;
   }
 
@@ -127,6 +194,17 @@ export function calculateRequiredVoltageRange(
 export function calculateCurrentAndPower(
   configuration: DroneConfiguration,
 ): CurrentPowerCalculations {
+  if (isCoaxialConcept(configuration)) {
+    return {
+      motorAverageCurrent: undefined,
+      motorMaxCurrent: undefined,
+      electronicsPowerW: undefined,
+      electronicsCurrent: undefined,
+      totalAverageCurrent: undefined,
+      totalMaxCurrent: undefined,
+      averagePowerW: undefined,
+    };
+  }
   const rotorCount = getRotorCount(configuration);
   const motor = configuration.motor;
   const battery = configuration.battery;
@@ -169,15 +247,18 @@ export function calculateCurrentAndPower(
 export function calculateEstimatedHoverPowerW(
   configuration: DroneConfiguration,
 ): number | undefined {
+  if (isCoaxialConcept(configuration)) return undefined;
   const battery = configuration.battery;
   const motor = configuration.motor;
   const rotorCount = getRotorCount(configuration);
   const totalMassKg = calculateTotalMass(configuration);
   const totalThrustKg = calculateTotalThrustKg(configuration);
 
+  const maxCurrent = motor?.maxCurrent;
   if (!battery
     || !motor
     || rotorCount === undefined
+    || totalMassKg === undefined
     || !Number.isFinite(totalMassKg)
     || totalMassKg <= 0
     || totalThrustKg === undefined
@@ -185,10 +266,12 @@ export function calculateEstimatedHoverPowerW(
     || totalThrustKg <= 0
     || !Number.isFinite(battery.voltage)
     || battery.voltage <= 0
-    || !Number.isFinite(motor.maxCurrent)
-    || motor.maxCurrent <= 0
+    || maxCurrent === undefined
+    || !Number.isFinite(maxCurrent)
+    || maxCurrent <= 0
     || configuration.electronics.some(
-      (component) => !Number.isFinite(component.averagePowerW) || component.averagePowerW < 0,
+      (component) => component.averagePowerW === undefined
+        || !Number.isFinite(component.averagePowerW) || component.averagePowerW < 0,
     )) {
     return undefined;
   }
@@ -199,7 +282,7 @@ export function calculateEstimatedHoverPowerW(
     return undefined;
   }
 
-  const maxPropulsionPowerW = battery.voltage * motor.maxCurrent * rotorCount;
+  const maxPropulsionPowerW = battery.voltage * maxCurrent * rotorCount;
 
   if (!Number.isFinite(maxPropulsionPowerW) || maxPropulsionPowerW <= 0) {
     return undefined;
@@ -252,6 +335,7 @@ export function calculateUsableBatteryEnergyWh(
 export function calculateEstimatedFlightTimeMinutes(
   configuration: DroneConfiguration,
 ): number | undefined {
+  if (isCoaxialConcept(configuration)) return undefined;
   const usableEnergyWh = calculateUsableBatteryEnergyWh(configuration);
   const estimatedHoverPowerW = calculateEstimatedHoverPowerW(configuration);
 

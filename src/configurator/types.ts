@@ -19,18 +19,38 @@ export interface Frame extends DroneComponent {
     maxPropellerDiameterInch: number;
 }
 
-export interface Motor extends DroneComponent {
-    minVoltage: number;
-    maxVoltage: number;
-    averageCurrent: number;
-    maxCurrent: number;
+export interface Motor extends Omit<DroneComponent, 'weightKg'> {
+    /** Standard motors carry validated project data; conceptual coaxial modules omit it. */
+    weightKg?: number;
+    minVoltage?: number;
+    maxVoltage?: number;
+    averageCurrent?: number;
+    maxCurrent?: number;
     // Per-motor thrust in kgf (kg-equivalent lift), not newtons.
-    maxThrustKg: number;
+    maxThrustKg?: number;
+    /** Integrated coaxial dual-rotor concept module; no validated performance specs. */
+    coaxial?: boolean;
+    /** Marks conceptual catalog entries that intentionally omit validated specs. */
+    conceptual?: boolean;
+    /** Standard VEGA motor variant whose propeller hub adapter matches this module. */
+    baseMotorId?: string;
 }
 
 export interface Propeller extends DroneComponent {
     diameterInch: number;
     pitchInch: number;
+    bladeCount: number;
+    // Guarded variants are complete propeller configurations: selecting one
+    // mounts the blades plus four guards from the guard catalog.
+    guardId?: string;
+    // True for project-specific conceptual catalog entries whose mass/pitch
+    // are clearly identified model estimates rather than manufacturer data.
+    estimated?: boolean;
+}
+
+export interface PropellerGuard extends DroneComponent {
+    innerDiameterMm: number;
+    outerDiameterMm: number;
 }
 
 export interface ESC extends DroneComponent {
@@ -43,11 +63,17 @@ export interface ESC extends DroneComponent {
     peakCurrent: number;
 }
 
-export interface ElectronicComponent extends DroneComponent {
+export interface ElectronicComponent extends Omit<DroneComponent, 'weightKg'> {
     category: string;
     required: boolean;
-    averagePowerW: number;
-    operatingVoltage: number;
+    /** Missing for conceptual/integrated optional modules without catalog specs. */
+    weightKg?: number;
+    averagePowerW?: number;
+    operatingVoltage?: number;
+    /** True when the module is an optional integrated extension of another module. */
+    integratedSensorExtension?: boolean;
+    /** True when catalog mass/power/voltage specifications are not available. */
+    specificationsUnavailable?: boolean;
 }
 
 export interface Battery extends DroneComponent {
@@ -56,12 +82,43 @@ export interface Battery extends DroneComponent {
     maxContinuousCurrent: number;
 }
 
+export type AgriculturalModuleFamily = 'liquid-tank';
+
+/**
+ * Optional modular agricultural payload mounted in the VEGA underbody cradle.
+ * Empty mass is an explicit simulated catalog assumption where provided and
+ * never a manufacturer specification.
+ */
+export interface AgriculturalModule extends Omit<DroneComponent, 'weightKg'> {
+    family: AgriculturalModuleFamily;
+    /** Liquid tank usable capacity in litres (liquid-tank family). */
+    capacityL?: number;
+    /** Simulated empty component mass in kg (documented model assumption). */
+    emptyMassKg?: number;
+    /** True when emptyMassKg is a simulation assumption, not manufacturer data. */
+    massEstimated?: boolean;
+    /** Runtime GLB mapping for the independent tank model. */
+    modelPath?: string;
+    /** Strict simulator product-selection compatibility metadata. */
+    compatibleFrameIds: readonly string[];
+    compatibleRotorCounts: readonly number[];
+    missionIds: readonly MissionType[];
+    /** Exclusive mounting slot id (prevents two payloads sharing one cradle). */
+    slot: string;
+    exclusive?: boolean;
+    assumptionNote?: string;
+}
+
+export type PropulsionArchitecture = 'standard' | 'coaxial';
+
 export interface DroneConfiguration {
     mission: MissionType;
 
     frame?: Frame;
 
+    /** Arm/layout count for VEGA (4 or 6); not overloaded with coaxial totals. */
     rotorCount?: number;
+    /** Selecting a coaxial motor implicitly enables the coaxial visual arrangement. */
     motor?: Motor;
     propeller?: Propeller;
     esc?: ESC;
@@ -69,6 +126,16 @@ export interface DroneConfiguration {
     electronics: ElectronicComponent[];
 
     battery?: Battery;
+
+    /**
+     * Optional agricultural module occupying the underbody cradle. Only one
+     * module may be installed at a time. Liquid tanks mirror their liquid mass
+     * through payloadKg (1 L water = 1 kg); payloadKg stays the single source
+     * of truth for payload mass calculations.
+     */
+    agriculturalModule?: AgriculturalModule;
+    /** Custom payload mass preserved while a liquid tank is installed. */
+    savedPayloadKg?: number;
 
     payloadKg: number;
 }
