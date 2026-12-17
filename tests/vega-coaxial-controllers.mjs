@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const bundle = await build({
@@ -11,6 +12,7 @@ const bundle = await build({
     contents: [
       "export { createMotorController } from './src/three/components/motorController';",
       "export { createPropellerController } from './src/three/components/propellerController';",
+      "export { createVegaFrameController } from './src/three/scene/vegaFrameController';",
     ].join('\n'),
     resolveDir: root,
   },
@@ -50,9 +52,19 @@ const bundle = await build({
     },
   }],
 });
-const { createMotorController, createPropellerController } = await import(
+const { createMotorController, createPropellerController, createVegaFrameController } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
+
+function isEffectivelyVisible(object, root) {
+  let current = object;
+  while (current) {
+    if (!current.visible) return false;
+    if (current === root) return true;
+    current = current.parent;
+  }
+  return false;
+}
 
 const housingTop = 0.108;
 const COAXIAL_MOTOR_ID = 'motor-vega-coaxial-reinforced';
@@ -94,8 +106,8 @@ function createFrame() {
   return frame;
 }
 
-function createMotorHarness() {
-  const frame = createFrame();
+function createMotorHarness(customFrame) {
+  const frame = customFrame ?? createFrame();
   let currentRotorCount = 4;
   let propellerClears = 0;
   let propellerMounts = 0;
@@ -127,7 +139,9 @@ function createMotorHarness() {
 function stabilizerStates(frame) {
   const states = {};
   frame.traverse((part) => {
-    if (/^VegaStabilizer_(?:Quad|Hexa)_\d{2}$/.test(part.name)) states[part.name] = part.visible;
+    if (/^VegaStabilizer_(?:Quad|Hexa)_\d{2}$/.test(part.name)) {
+      states[part.name] = isEffectivelyVisible(part, frame);
+    }
   });
   return states;
 }
@@ -135,9 +149,10 @@ function stabilizerStates(frame) {
 function mountPlateStates(frame) {
   const states = {};
   frame.traverse((part) => {
-    if (/^VegaMotorMount_Template_Mesh$/.test(part.name)) {
-      states[part.parent?.name ?? 'unknown'] = part.visible;
-    }
+    if (!/^VegaMotorMount_(?:Quad|Hexa)_\d{2}$/.test(part.name)) return;
+    const plates = part.children.filter((child) => child.isMesh);
+    if (plates.length === 0) return;
+    states[part.name] = plates.every((plate) => isEffectivelyVisible(plate, frame));
   });
   return states;
 }
@@ -660,3 +675,389 @@ test('switching coaxial motor back to standard motor restores single-propeller b
   await controller.ready;
   assert.equal(controller.getPropellers().length, 0);
 });
+
+const actualGltfLoader = new GLTFLoader();
+async function loadActualVegaTemplates() {
+  const load = async (name) => {
+    const buffer = await readFile(new URL(`../public/models/frames/vega/${name}`, import.meta.url));
+    const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+    return await new Promise((resolve, reject) => actualGltfLoader.parse(arrayBuffer, '', resolve, reject));
+  };
+  const [core, quad, hexa] = await Promise.all([
+    load('vega_core.glb'), load('vega_quad.glb'), load('vega_hexa.glb'),
+  ]);
+  return { core: core.scene, quad: quad.scene, hexa: hexa.scene };
+}
+
+function countNamed(root, pattern, { visible = false, total = false } = {}) {
+  let count = 0;
+  root.traverse((part) => {
+    if (!pattern.test(part.name)) return;
+    if (total || (visible && isEffectivelyVisible(part, root))) count += 1;
+  });
+  return count;
+}
+
+function directMountFrames(frame) {
+  const states = {};
+  frame.traverse((part) => {
+    if (!/^VegaMotorMount_(?:Quad|Hexa)_\d{2}$/.test(part.name)) return;
+    const plates = part.children.filter((child) => child.isMesh);
+    if (plates.length === 0) return;
+    states[part.name] = {
+      direct: plates.every((plate) => plate.visible),
+      effective: plates.every((plate) => isEffectivelyVisible(plate, frame)),
+    };
+  });
+  return states;
+}
+
+function createDirectMeshFrame() {
+  const frame = new THREE.Group();
+  frame.name = 'Vega_Root';
+  const geometry = new THREE.BoxGeometry(0.13, 0.06, 0.13);
+  const material = new THREE.MeshBasicMaterial();
+  for (const [layout, count] of [['Quad', 4], ['Hexa', 6]]) {
+    for (let index = 1; index <= count; index += 1) {
+      const suffix = String(index).padStart(2, '0');
+      const mount = new THREE.Mesh(geometry, material);
+      mount.name = `VegaMotorMount_${layout}_${suffix}`;
+      mount.position.set(index * 0.25, 0.436, layout === 'Hexa' ? -0.125 : 0.125);
+      mount.rotation.set(0, index * 0.3, 0);
+      mount.scale.set(1, 1, 1);
+      frame.add(mount);
+      const stabilizer = new THREE.Group();
+      stabilizer.name = `VegaStabilizer_${layout}_${suffix}`;
+      frame.add(stabilizer);
+    }
+  }
+  const skidL = new THREE.Group();
+  skidL.name = 'VegaLanding_Skid_L';
+  const skidR = new THREE.Group();
+  skidR.name = 'VegaLanding_Skid_R';
+  frame.add(skidL, skidR);
+  return frame;
+}
+
+function createActualAssemblyHarness(frameController, initialRotorCount = 4) {
+  const frame = frameController.root;
+  let currentRotorCount = initialRotorCount;
+  let architecture = 'standard';
+  let propellerController;
+  const motorDeps = {
+    getFrame: () => frame,
+    isFrameAssembled: () => true,
+    isFallback: () => false,
+    getCurrentFrameId: () => 'frame-aster-680',
+    getCurrentRotorCount: () => currentRotorCount,
+    getLoadedFrameId: () => 'frame-aster-680',
+    getLoadedRotorCount: () => currentRotorCount,
+    loadMotionAsset: async () => { throw new Error('Aster motion is not used by VEGA.'); },
+    afterRequired: (action) => action(),
+    isFlightDemoActive: () => false,
+    cancelFlightDemo: () => {},
+    clearPropellers: () => { propellerController?.clear(); },
+    mountPropellers: () => {
+      if (propellerController?.hasSelection()) void propellerController.mountSelected();
+    },
+    motorCache: new Map(),
+  };
+  const motorController = createMotorController(motorDeps);
+  const propellerDeps = {
+    getFrame: () => frame,
+    isFrameAssembled: () => true,
+    isMotorAssembled: () => motorController.isAssembled(),
+    getMotors: () => motorController.getMotors(),
+    isFallback: () => false,
+    getCurrentFrameId: () => 'frame-aster-680',
+    getCurrentRotorCount: () => currentRotorCount,
+    getPropulsionArchitecture: () => architecture,
+    getLoadedFrameId: () => 'frame-aster-680',
+    getLoadedRotorCount: () => currentRotorCount,
+    loadMotionAsset: async () => { throw new Error('VEGA propellers use procedural seating.'); },
+    afterRequired: (action) => action(),
+    isFlightDemoActive: () => false,
+    cancelFlightDemo: () => {},
+    propellerCache: new Map(),
+  };
+  propellerController = createPropellerController(propellerDeps);
+  const settleMotor = async () => {
+    await motorController.ready;
+    if (motorController.isMotionActive()) motorController.seek(motorController.duration);
+    if (propellerController.hasSelection()) {
+      await propellerController.ready;
+      if (propellerController.isMotionActive()) propellerController.seek(propellerController.duration);
+    }
+  };
+  return {
+    frame,
+    motorController,
+    propellerController,
+    setRotorCount(next) { currentRotorCount = next; },
+    async selectMotor(id) {
+      architecture = id === COAXIAL_MOTOR_ID ? 'coaxial' : 'standard';
+      await motorController.setSelected(id);
+      await settleMotor();
+    },
+    async remountMotor() {
+      await motorController.remount();
+      await settleMotor();
+    },
+    async clearMotor() {
+      architecture = 'standard';
+      await motorController.setSelected(undefined);
+      await settleMotor();
+    },
+    async selectPropeller(id) {
+      await propellerController.setSelected(id);
+      await propellerController.ready;
+      if (propellerController.isMotionActive()) propellerController.seek(propellerController.duration);
+    },
+  };
+}
+
+test('actual production VEGA GLB mounts hide only plate visuals for coaxial modules and restore standard mode', async () => {
+  const templates = await loadActualVegaTemplates();
+  const frameController = createVegaFrameController(templates, 'quad');
+  const frame = frameController.root;
+  // The loaded production GLBs expose each mount as a grouped multi-primitive node.
+  const productionMount = frame.getObjectByName('VegaMotorMount_Quad_01');
+  assert.ok(productionMount);
+  assert.equal(productionMount.isMesh, undefined, 'production mount anchor is a logical group');
+  assert.ok(productionMount.children.some((child) => child.isMesh),
+    'production mount exposes one or more plate mesh children');
+  for (const child of productionMount.children.filter((part) => part.isMesh)) {
+    assert.equal(child.name.startsWith('VegaMotorMount_Template_Mesh'), true);
+  }
+
+  const harness = createMotorHarness(frame);
+  const { controller } = harness;
+  await controller.setSelected('motor-m4012');
+  await controller.ready;
+  controller.seek(controller.duration);
+  assert.equal(controller.getMotors().length, 4);
+  let plates = directMountFrames(frame);
+  assert.equal(Object.keys(plates).length, 10, 'all Quad and Hexa mounts expose plate children');
+  assert.equal(Object.values(plates).every((state) => state.direct), true,
+    'standard motor selection keeps all plate meshes visible on their anchors');
+  assert.equal(Object.entries(plates)
+    .filter(([name]) => name.includes('_Quad_'))
+    .every(([, state]) => state.effective), true,
+  'active Quad plate meshes are effectively visible');
+  assert.equal(countNamed(frame, /^VegaStabilizer_Quad_\d{2}$/, { visible: true }), 4);
+  for (let index = 1; index <= 4; index += 1) {
+    const suffix = String(index).padStart(2, '0');
+    const mount = frame.getObjectByName(`VegaMotorMount_Quad_${suffix}`);
+    assert.equal(isEffectivelyVisible(mount, frame), true, `standard mount anchor ${suffix} visible`);
+    assert.ok(mount.getObjectByName(`VegaMotorMountHousing_Quad_${suffix}`));
+    assert.ok(mount.getObjectByName(`SelectedMotorVisual_Quad_${suffix}`));
+  }
+
+  await controller.setSelected(COAXIAL_MOTOR_ID);
+  await controller.ready;
+  controller.seek(controller.duration);
+  assert.equal(controller.getMotors().length, 4);
+  plates = directMountFrames(frame);
+  assert.equal(Object.values(plates).every((state) => !state.direct && !state.effective), true,
+    'coaxial selection hides plate meshes directly and through the ancestor hierarchy');
+  for (let index = 1; index <= 4; index += 1) {
+    const suffix = String(index).padStart(2, '0');
+    const mount = frame.getObjectByName(`VegaMotorMount_Quad_${suffix}`);
+    const motorRoot = mount.getObjectByName(`VegaMotor_Quad_${suffix}`);
+    assert.equal(isEffectivelyVisible(mount, frame), true,
+      'logical mount anchor stays visible for coaxial attachment');
+    assert.equal(isEffectivelyVisible(motorRoot, frame), true,
+      'coaxial module and its propeller anchor hierarchy remain effectively visible');
+    assert.ok(motorRoot.getObjectByName('VegaCoaxialMotor_Reinforced_Housing'));
+    assert.equal(motorRoot.getObjectByName(`VegaMotorMountHousing_Quad_${suffix}`), undefined,
+      'obsolete standard housing is removed for coaxial modules');
+    assert.equal(mount.children.filter((child) => child.isMesh).every((child) => !child.visible), true);
+  }
+  assert.equal(countNamed(frame, /^VegaStabilizer_(?:Quad|Hexa)_\d{2}$/, { visible: true }), 0);
+
+  // No motor restores frame default plates/stabilizers and removes coaxial visuals.
+  await controller.setSelected(undefined);
+  await controller.ready;
+  assert.equal(controller.getMotors().length, 0);
+  plates = directMountFrames(frame);
+  assert.equal(Object.values(plates).every((state) => state.direct), true);
+  assert.equal(Object.entries(plates)
+    .filter(([name]) => name.includes('_Quad_'))
+    .every(([, state]) => state.effective), true);
+  assert.equal(countNamed(frame, /^VegaStabilizer_Quad_\d{2}$/, { visible: true }), 4);
+  assert.equal(countNamed(frame, /^VegaMotor_(?:Quad|Hexa)_\d{2}$/, { total: true }), 0);
+  assert.equal(countNamed(frame, /VegaCoaxialMotor_/, { total: true }), 0);
+});
+
+test('direct mesh mounting nodes are normalized into logical anchors preserving transforms and visibility', async () => {
+  const frame = createDirectMeshFrame();
+  const original = frame.getObjectByName('VegaMotorMount_Quad_01');
+  assert.equal(original.isMesh, true, 'fixture begins as a direct mesh mounting node');
+  const originalPosition = original.position.clone();
+  const originalQuaternion = original.quaternion.clone();
+  const originalScale = original.scale.clone();
+  const harness = createMotorHarness(frame);
+  const { controller } = harness;
+
+  await controller.setSelected('motor-m4012');
+  await controller.ready;
+  controller.seek(controller.duration);
+  assert.equal(controller.getMotors().length, 4);
+  const anchor = frame.getObjectByName('VegaMotorMount_Quad_01');
+  assert.ok(anchor);
+  assert.equal(anchor.isMesh, undefined, 'mount is normalized to a logical group anchor');
+  assert.deepEqual(anchor.position.toArray(), originalPosition.toArray());
+  assert.deepEqual(anchor.quaternion.toArray(), originalQuaternion.toArray());
+  assert.deepEqual(anchor.scale.toArray(), originalScale.toArray());
+  const plate = anchor.children.find((child) => child.isMesh);
+  assert.ok(plate);
+  assert.equal(plate.name, 'VegaMotorMount_Quad_01_Plate');
+  assert.equal(plate.position.length(), 0, 'visual mesh keeps local identity transform');
+  assert.equal(plate.quaternion.angleTo(new THREE.Quaternion()), 0);
+  assert.equal(isEffectivelyVisible(plate, frame), true, 'standard plate visible');
+  const standardRoot = anchor.getObjectByName('VegaMotor_Quad_01');
+  assert.ok(standardRoot);
+  assert.equal(isEffectivelyVisible(standardRoot, frame), true);
+
+  await controller.setSelected(COAXIAL_MOTOR_ID);
+  await controller.ready;
+  controller.seek(controller.duration);
+  const coaxialAnchor = frame.getObjectByName('VegaMotorMount_Quad_01');
+  equalsTransform(coaxialAnchor, originalPosition, originalQuaternion, originalScale);
+  const coaxialPlate = coaxialAnchor.children.find((child) => child.isMesh);
+  assert.equal(coaxialPlate.visible, false);
+  assert.equal(isEffectivelyVisible(coaxialPlate, frame), false,
+    'hiding the plate visual must not rely on hiding the parent anchor');
+  const coaxialRoot = coaxialAnchor.getObjectByName('VegaMotor_Quad_01');
+  assert.equal(isEffectivelyVisible(coaxialAnchor, frame), true);
+  assert.equal(isEffectivelyVisible(coaxialRoot, frame), true,
+    'installed coaxial module remains visible inside the logical anchor');
+  assert.ok(coaxialRoot.getObjectByName('VegaCoaxialMotor_Reinforced_Housing'));
+  assert.equal(coaxialRoot.getObjectByName('VegaMotorMountHousing_Quad_01'), undefined);
+  assert.equal(countNamed(frame, /^VegaStabilizer_(?:Quad|Hexa)_\d{2}$/, { visible: true }), 0);
+
+  await controller.setSelected(undefined);
+  await controller.ready;
+  assert.equal(controller.getMotors().length, 0);
+  const restoredAnchor = frame.getObjectByName('VegaMotorMount_Quad_01');
+  equalsTransform(restoredAnchor, originalPosition, originalQuaternion, originalScale);
+  const restoredPlate = restoredAnchor.children.find((child) => child.isMesh);
+  assert.equal(restoredPlate.visible, true);
+  assert.equal(isEffectivelyVisible(restoredPlate, frame), true);
+  assert.equal(countNamed(frame, /^VegaStabilizer_Quad_\d{2}$/, { visible: true }), 4);
+
+  // Rapid replacement still leaves exactly one coaxial module and hidden plates.
+  const rapid = [
+    controller.setSelected(COAXIAL_MOTOR_ID),
+    controller.setSelected('motor-m4012'),
+    controller.setSelected(COAXIAL_MOTOR_ID),
+  ];
+  await Promise.all(rapid);
+  await controller.ready;
+  controller.seek(controller.duration);
+  for (let index = 1; index <= 4; index += 1) {
+    const suffix = String(index).padStart(2, '0');
+    const mount = frame.getObjectByName(`VegaMotorMount_Quad_${suffix}`);
+    const motors = mount.children.filter((child) => child.name.startsWith('VegaMotor_'));
+    assert.equal(motors.length, 1);
+    assert.equal(motors[0].userData.motorId, COAXIAL_MOTOR_ID);
+    assert.equal(isEffectivelyVisible(motors[0], frame), true);
+    const plate = mount.children.find((child) => child.isMesh);
+    assert.equal(isEffectivelyVisible(plate, frame), false);
+  }
+});
+
+function equalsTransform(object, position, quaternion, scale) {
+  assert.deepEqual(object.position.toArray(), position.toArray());
+  assert.deepEqual(object.quaternion.toArray(), quaternion.toArray());
+  assert.deepEqual(object.scale.toArray(), scale.toArray());
+}
+
+test('actual production X8 and X12 coaxial assemblies keep exact visual instance counts across transitions', async () => {
+  const templates = await loadActualVegaTemplates();
+  const frameController = createVegaFrameController(templates, 'quad');
+  const harness = createActualAssemblyHarness(frameController, 4);
+  const { frame, motorController, propellerController } = harness;
+  await harness.selectMotor(COAXIAL_MOTOR_ID);
+  await harness.selectPropeller('propeller-vega-v300');
+
+  const assertCoaxialCounts = (layout, arms, blocks, propsPerArm) => {
+    assert.equal(countNamed(frame, new RegExp(`^VegaRotorUnit_${layout}_\\d{2}$`), { visible: true }),
+      arms, `${layout}: active arm units`);
+    assert.equal(countNamed(frame, new RegExp(`^VegaArm_${layout}_\\d{2}$`), { visible: true }), arms);
+    assert.equal(countNamed(frame, new RegExp(`^VegaMotor_${layout}_\\d{2}$`), { visible: true }),
+      blocks, `${layout}: coaxial visual motor blocks`);
+    assert.equal(motorController.getMotors().length, arms);
+    assert.equal(motorController.getMotors().every((root) => isEffectivelyVisible(root, frame)), true);
+    assert.equal(motorController.getMotors().every((root) => root.children.length === 1), true);
+    assert.equal(propellerController.getPropellers().length, arms * 2);
+    assert.equal(propellerController.getPropellers().every((prop) => isEffectivelyVisible(prop, frame)), true,
+      'all coaxial propeller roots remain effectively visible');
+    assert.equal(countNamed(frame, new RegExp(`^VegaCoaxialPropeller_${layout}_\\d{2}_(?:Top|Bottom)$`), {
+      visible: true,
+    }), arms * 2);
+    assert.equal(countNamed(frame, /^VegaMotorMountHousing_/, { total: true }), 0,
+      'zero obsolete standard housings');
+    assert.equal(countNamed(frame, /^VegaArmEndHousing_/, { total: true }), 0);
+    assert.equal(countNamed(frame, /^VegaStabilizer_(?:Quad|Hexa)_\d{2}$/, { visible: true }), 0,
+      'zero visible standard stabilizers');
+    const plates = directMountFrames(frame);
+    assert.equal(Object.values(plates).every((state) => !state.direct && !state.effective), true,
+      'standard mount plates remain hidden');
+    const anchors = frameController.root.children
+      .flatMap((unit) => unit.children)
+      .filter((part) => part.name === `VegaMotorMount_${layout}_01`);
+    assert.ok(anchors.length === 1 && isEffectivelyVisible(anchors[0], frame));
+    // Coaxial module root children include the single module visual, not a standard adapter housing.
+    for (const root of motorController.getMotors()) {
+      assert.equal(root.getObjectByName(`SelectedMotorVisual_${layout}_${root.name.slice(-2)}`)?.userData.role,
+        'coaxial-module');
+    }
+  };
+
+  assertCoaxialCounts('Quad', 4, 4, 2);
+  assert.equal(countNamed(frame, /^VegaMotor_Hexa_\d{2}$/, { visible: true }), 0);
+  assert.equal(countNamed(frame, /^VegaCoaxialPropeller_Hexa_/, { total: true }), 0);
+
+  // Quad/X8 -> Hexa/X12
+  frameController.setTarget('hexa', { animate: false });
+  harness.setRotorCount(6);
+  await harness.remountMotor();
+  assertCoaxialCounts('Hexa', 6, 6, 2);
+  assert.equal(countNamed(frame, /^VegaMotor_Quad_\d{2}$/, { visible: true }), 0);
+  assert.equal(countNamed(frame, /^VegaRotorUnit_Quad_\d{2}$/, { visible: true }), 0);
+
+  // Hexa/X12 -> Quad/X8
+  frameController.setTarget('quad', { animate: false });
+  harness.setRotorCount(4);
+  await harness.remountMotor();
+  assertCoaxialCounts('Quad', 4, 4, 2);
+  assert.equal(countNamed(frame, /^VegaCoaxialPropeller_Hexa_/, { total: true }), 0);
+
+  // Quad/X8 -> standard restores plates/housings and single propellers.
+  await harness.selectMotor('motor-m4012');
+  assert.equal(motorController.getMotors().length, 4);
+  assert.equal(propellerController.getPropellers().length, 4);
+  assert.equal(Object.values(directMountFrames(frame)).every((state) => state.direct), true);
+  assert.equal(Object.entries(directMountFrames(frame))
+    .filter(([name]) => name.includes('_Quad_'))
+    .every(([, state]) => state.effective), true);
+  assert.equal(countNamed(frame, /^VegaStabilizer_Quad_\d{2}$/, { visible: true }), 4);
+  assert.equal(countNamed(frame, /^VegaMotorMountHousing_Quad_\d{2}$/, { visible: true }), 4);
+  assert.equal(countNamed(frame, /VegaCoaxialMotor_/, { total: true }), 0);
+
+  // Standard -> coaxial again -> no motor returns default frame with no stale visuals.
+  await harness.selectMotor(COAXIAL_MOTOR_ID);
+  assertCoaxialCounts('Quad', 4, 4, 2);
+  await harness.clearMotor();
+  assert.equal(motorController.getMotors().length, 0);
+  assert.equal(propellerController.getPropellers().length, 0);
+  assert.equal(countNamed(frame, /^VegaMotor_(?:Quad|Hexa)_\d{2}$/, { total: true }), 0);
+  assert.equal(countNamed(frame, /VegaCoaxialPropeller_|VegaPropeller_/, { total: true }), 0);
+  assert.equal(Object.values(directMountFrames(frame)).every((state) => state.direct), true);
+  assert.equal(Object.entries(directMountFrames(frame))
+    .filter(([name]) => name.includes('_Quad_'))
+    .every(([, state]) => state.effective), true);
+  assert.equal(countNamed(frame, /^VegaStabilizer_Quad_\d{2}$/, { visible: true }), 4);
+});
+

@@ -5,6 +5,7 @@ import { createVegaStabilizerArm } from './vegaStabilizers';
 import { createVegaShellController } from './vegaShellController';
 import { createVegaFrontCameraBracket } from './vegaFrontCameraBracket';
 import { VEGA_FRONT_CAMERA_SLOT, VEGA_SHELL_TIMING } from '../vegaInternalModels';
+import { prepareVegaMotorMountAnchor } from '../vegaMountAnchors';
 
 export type VegaFrameState = 'core' | 'quad' | 'hexa';
 
@@ -197,8 +198,10 @@ function buildRotorUnits(
       clampLatch.name = `VegaClampLatch_${label}_${suffix}`;
       clampLatch.userData.vegaArmLatch = true;
     }
-    const mountClone = mount.clone(true);
-    mountClone.name = `VegaMotorMount_${label}_${suffix}`;
+    const mountClone = prepareVegaMotorMountAnchor(
+      mount.clone(true),
+      `VegaMotorMount_${label}_${suffix}`,
+    );
     const wrapper = new THREE.Group();
     wrapper.name = `VegaRotorUnit_${label}_${suffix}`;
     wrapper.add(armClone, mountClone);

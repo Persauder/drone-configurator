@@ -6,6 +6,7 @@ import { prepareMotorInstallation } from '../selectionAnimations';
 import type { SelectionPlayback } from '../selectionAnimations';
 import { loadGltfAsset } from '../modelLoader';
 import { setVegaStabilizersVisible } from '../scene/vegaStabilizers';
+import { setVegaStandardMountPlatesVisible } from '../vegaMountAnchors';
 import { findModelPropellerMount } from '../utils/sceneObjects';
 import {
   assetLabel,
@@ -58,26 +59,6 @@ const VEGA_FRAME_ID = 'frame-aster-680';
 const VEGA_HOUSING_TOP_Y = 0.108;
 const VEGA_MOTOR_DROP_HEIGHT = 0.16;
 const VEGA_MOTOR_BASE_DURATION = 0.34;
-
-/**
- * The VEGA frame GLBs include a standard flat top mounting plate on each arm
- * end (used by standard motors with the arm-end housing). Coaxial pods replace
- * that connection with their own centered cylindrical housing and side clamp,
- * so only those frame-owned plate meshes are hidden while a coaxial motor is
- * selected; standard mounting geometry is untouched and restored afterwards.
- */
-function setVegaStandardMountPlatesVisible(frame: THREE.Group | undefined, visible: boolean): void {
-  if (!frame) return;
-  frame.traverse((part) => {
-    if (!/^VegaMotorMount_(?:Quad|Hexa)_\d{2}$/.test(part.name)) return;
-    for (const child of part.children) {
-      if ((child as THREE.Mesh).isMesh
-        && child.name.startsWith('VegaMotorMount_Template_Mesh')) {
-        child.visible = visible;
-      }
-    }
-  });
-}
 
 function createVegaMotorPlayback(
   instances: readonly THREE.Group[],
