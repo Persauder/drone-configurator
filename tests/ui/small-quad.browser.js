@@ -5,10 +5,13 @@ const SMALL_FRAME_ID = 'frame-aster-450';
 const SMALL_PATH = '/models/frames/aster-450/aster_450_quad.glb';
 const BASE_PATH = '/models/frames/aster-450/aster_450_base.glb';
 const GENERIC_PATH = '/models/quad_frame.glb';
+const VEGA_PATH = '/models/frames/vega/vega_quad.glb';
 const anchors = [
   'SmallQuad_MotorMount_01', 'SmallQuad_MotorMount_02',
   'SmallQuad_MotorMount_03', 'SmallQuad_MotorMount_04',
   'SmallQuad_CameraMount', 'SmallQuad_AntennaMount',
+  'SmallQuad_FlightControllerMount', 'SmallQuad_GNSSMount',
+  'SmallQuad_RCReceiverMount',
 ];
 const check = (condition, message) => { if (!condition) throw new Error(message); };
 const errors = [];
@@ -39,7 +42,7 @@ const onlyFrame = (viewer, model) => {
   check(viewer.scene.children.filter((child) => child.isGroup).length === 1, 'exactly one active frame');
 };
 const checkSmall = (model) => {
-  check(model && anchors.every((name) => model.getObjectByName(name)), 'all six real Small Quad anchors found by getObjectByName');
+  check(model && anchors.every((name) => model.getObjectByName(name)), 'all nine real Small Quad anchors found by getObjectByName');
   check(!model.getObjectByName('Quad_Body') && !model.getObjectByName('Hexa_Body')
     && !model.getObjectByName('Octo_Body'), 'standalone Small Quad contains no generic frames');
   check(model.scale.equals(new THREE.Vector3(1, 1, 1)), 'Small Quad preserves scale 1');
@@ -158,7 +161,7 @@ try {
   document.body.append(raceContainer);
   const gates = new Map();
   const raceRequests = new Map();
-  for (const path of [BASE_PATH, SMALL_PATH, GENERIC_PATH]) {
+  for (const path of [BASE_PATH, SMALL_PATH, VEGA_PATH]) {
     let release;
     const promise = new Promise((resolve) => { release = resolve; });
     gates.set(path, { promise, release });
@@ -181,12 +184,12 @@ try {
   check(await oldSmall === undefined, 'older Small request ignored despite shared pending template');
   gates.get(BASE_PATH).release();
   check(await oldBase === undefined, 'base completing later cannot restore unresolved chassis over quad');
-  gates.get(GENERIC_PATH).release();
-  check(await oldGeneric === undefined, 'generic Quad completing later cannot overwrite latest Small Quad');
+  gates.get(VEGA_PATH).release();
+  check(await oldGeneric === undefined, 'VEGA Quad completing later cannot overwrite latest Small Quad');
   onlyFrame(race, latest);
-  check([BASE_PATH, SMALL_PATH, GENERIC_PATH].every((path) => raceRequests.get(path) === 1), 'in-flight cache uses distinct GLB paths');
-  const generic = await race.setDroneFrame(4, 'frame-aster-680');
-  check(generic.getObjectByName('Quad_Body') && latest.parent === null, 'stale generic template can be reused safely');
+  check([BASE_PATH, SMALL_PATH, VEGA_PATH].every((path) => raceRequests.get(path) === 1), 'in-flight cache uses distinct GLB paths');
+  const vega = await race.setDroneFrame(4, 'frame-aster-680');
+  check(vega.getObjectByName('Vega_Root') && latest.parent === null, 'stale VEGA template can be reused safely');
   const cachedSmall = await race.setDroneFrame(4, SMALL_FRAME_ID);
   checkSmall(cachedSmall);
   onlyFrame(race, cachedSmall);
@@ -248,7 +251,7 @@ try {
   fallbackViewer.renderer.dispose();
 
   check(errors.length === 0, `browser errors: ${errors.join('; ')}`);
-  document.getElementById('smoke-result').textContent = 'PASS: Aster 450 only allows and auto-selects 4; injected 6/8 cannot remain selected; separate chassis base and resolved quad; all six anchors; no attached components; visible render; generic Quad/Hexa/Octo retained; one active frame; path caching; late base/generic/quad requests ignored; missing-anchor warning; procedural fallback and retry';
+  document.getElementById('smoke-result').textContent = 'PASS: Aster 450 only allows and auto-selects 4; injected 6/8 cannot remain selected; separate chassis base and resolved quad; all nine anchors; no attached components; visible render; generic Quad/Hexa/Octo retained; one active frame; path caching; late base/generic/quad requests ignored; missing-anchor warning; procedural fallback and retry';
 } catch (error) {
   document.getElementById('smoke-result').textContent = `FAIL: ${error.stack ?? error}; browser errors: ${errors.join('; ')}`;
 } finally {

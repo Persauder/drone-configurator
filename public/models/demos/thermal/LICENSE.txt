@@ -1,0 +1,28 @@
+Thermal Demo Human Asset
+=======================
+
+Asset: Idle standing - Sam 3D Person, Animated
+Author / publisher: Innerscene
+Underlying character system: MakeHuman / MPFB
+Source page:
+https://www.innerscene.com/tools/library/3d-parts/idle-standing-sam-3d-person-animated-1f9f1217
+Download used:
+https://www.innerscene.com/api/library/idle-standing-sam-3d-person-animated-1f9f1217/download
+MakeHuman assets:
+https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Attribution is not required. Commercial use, modification and redistribution are allowed.
+
+The project version removes the illustrative ground sphere and phone accessory, conservatively
+reduces mesh density while retaining eyes/fingers/UVs, resizes textures to 2048 px, encodes
+embedded images as WebP, adds an illustrative thermal-heat vertex attribute, and normalises the
+character to 1.78 m. The 56-bone rig and 6-second Idle_Standing loop are retained.
+
+Original downloaded GLB SHA-256:
+bbce6e51c8f46ed9e0ed6312ed89ba7e4b03a8bf5374d4f307ca24325a2c7822
+
+Processed project GLB SHA-256:
+af81b3300e133df7acc932cf37c43335d8441137ad13adda27ed71d450d4af56

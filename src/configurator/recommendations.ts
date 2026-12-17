@@ -1,4 +1,5 @@
 import { calculateBatteryEnergyWh, calculateEstimatedFlightTimeMinutes, calculateThrustToWeight, calculateTotalMass } from './calculator';
+import { isCoaxialConcept } from './propulsionArchitecture';
 import type { DroneConfiguration } from './types';
 import { validateConfiguration } from './validator';
 
@@ -80,7 +81,8 @@ function getDeliveryRecommendations(
       });
     }
 
-    if (calculateTotalMass(configuration) > frame.maxTakeoffWeightKg * DELIVERY_MTOW_RESERVE_RATIO
+    const totalMass = calculateTotalMass(configuration);
+    if (totalMass !== undefined && totalMass > frame.maxTakeoffWeightKg * DELIVERY_MTOW_RESERVE_RATIO
       && !issues.has('frame-mtow-exceeded')) {
       recommendations.push({
         level: 'recommended',
@@ -162,6 +164,8 @@ function getProfessionalRecommendations(
 export function getMissionRecommendations(
   configuration: Readonly<DroneConfiguration>,
 ): MissionRecommendation[] {
+  // Coaxial concept has no validated propulsion data; give no advice claims.
+  if (isCoaxialConcept(configuration)) return [];
   // Technical messages take priority only over related advice, not the whole mission panel.
   if (configuration.mission === 'custom') return [];
   const issues = new Set(validateConfiguration(configuration).map((item) => item.code));

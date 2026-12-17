@@ -11,8 +11,10 @@ const {calculateEscQuantity,calculateTotalMass,calculateCurrentAndPower,escs}=aw
 test('central 4-in-1 uses one physical module; individual ESC uses rotor count',()=>{
   const central=escs.find(esc=>esc.id==='esc-v25');
   const individual=escs.find(esc=>esc.id==='esc-v40');
+  const family=['esc-v25','esc-v35','esc-v45'];
   assert.equal(central.topology,'4in1');
-  assert.ok(escs.filter(esc=>esc.id!=='esc-v25').every(esc=>esc.topology==='individual'));
+  assert.ok(family.every(id=>escs.find(esc=>esc.id===id)?.topology==='4in1'));
+  assert.ok(escs.filter(esc=>!family.includes(esc.id)).every(esc=>esc.topology==='individual'));
   assert.equal(calculateEscQuantity(central,4),1);
   assert.equal(calculateEscQuantity(individual,4),4);
   assert.equal(calculateEscQuantity(individual,6),6);

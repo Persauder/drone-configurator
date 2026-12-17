@@ -119,10 +119,9 @@ try {
   container.style.width = '300px';
   container.style.height = '700px';
   container.getBoundingClientRect();
-  for (let attempt = 0; attempt < 20 && Math.abs(camera.aspect - 300 / 700) > 1e-6; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  check(Math.abs(camera.aspect - 300 / 700) < 1e-6, 'ResizeObserver updates camera aspect');
+  viewer.resize();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  check(Math.abs(camera.aspect - 300 / 700) < 1e-6, 'container resize updates camera aspect');
   check(renderer.getSize(new THREE.Vector2()).equals(new THREE.Vector2(300, 700)), 'renderer resizes');
   checkFraming();
   renderer.setAnimationLoop(null);

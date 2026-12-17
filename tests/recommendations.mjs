@@ -14,8 +14,9 @@ const bundle = await build({
   bundle: true, platform: 'node', format: 'esm', write: false,
 });
 const api = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const propellerById = (id) => api.propellers.find((item) => item.id === id);
 const complete = {
-  frame: api.frames[1], rotorCount: 4, motor: api.motors[3], propeller: api.propellers[3],
+  frame: api.frames[1], rotorCount: 4, motor: api.motors[3], propeller: propellerById('propeller-p1555'),
   esc: api.escs[1], battery: api.batteries[3], electronics: api.electronics.filter((item) => item.required), payloadKg: 0,
 };
 const empty = { mission: 'agriculture', electronics: [], payloadKg: 0 };
@@ -125,7 +126,10 @@ test('related errors suppress weaker advice while unrelated recommendations rema
     assert.ok(messages.includes(mission === 'agriculture' ? batteryAdvice.message : deliveryAdvice.battery.message));
   }
   // Oversized propellers and weak ESCs do not suppress unrelated payload/energy suggestions.
-  for (const patch of [{ propeller: api.propellers[5] }, { esc: { ...complete.esc, continuousCurrent: 1 } }]) {
+  for (const patch of [
+    { frame: { ...complete.frame, maxPropellerDiameterInch: 18 }, propeller: propellerById('propeller-p2480') },
+    { esc: { ...complete.esc, continuousCurrent: 1 } },
+  ]) {
     const configuration = { ...complete, mission: 'agriculture', ...patch };
     assert.ok(api.validateConfiguration(configuration).some((item) => item.level === 'error'));
     assert.deepEqual(api.getMissionRecommendations(configuration), [frameAdvice, batteryAdvice, rotorInfo]);
@@ -238,7 +242,7 @@ test('delivery: rotor info requires four selected rotors and a six/eight-capable
 
 test('delivery: suitable complete configuration has no recommendations', () => {
   const configuration = { ...deliveryEmpty, frame: api.frames[2], rotorCount: 6,
-    motor: api.motors[5], propeller: api.propellers[3], esc: api.escs[3], battery: api.batteries[5],
+    motor: api.motors[5], propeller: propellerById('propeller-p1555'), esc: api.escs[3], battery: api.batteries[5],
     electronics: api.electronics.filter((item) => item.required), payloadKg: 1,
   };
   assert.deepEqual(api.validateConfiguration(configuration), []);
@@ -265,7 +269,7 @@ for (const mission of ['agriculture', 'professional', 'custom']) {
 for (const [payloadKg, levels] of [[0, []], [2, ['warning']], [4, ['error', 'error', 'warning']]]) {
   test(`delivery advice leaves state, calculations and validator unchanged at ${payloadKg} kg payload`, () => {
     const configuration = { ...deliveryEmpty, frame: api.frames[1], rotorCount: 4,
-      motor: api.motors[3], propeller: api.propellers[3], esc: api.escs[1], battery: api.batteries[3],
+      motor: api.motors[3], propeller: propellerById('propeller-p1555'), esc: api.escs[1], battery: api.batteries[3],
       electronics: api.electronics.filter((item) => item.required), payloadKg,
     };
     const before = structuredClone(configuration);
@@ -339,7 +343,7 @@ test('professional: battery energy below 200 Wh recommends energy; exactly 200 d
 
 test('professional: suitable complete dataset configuration has no recommendations', () => {
   const configuration = { ...professionalEmpty, frame: api.frames[1], rotorCount: 4,
-    motor: api.motors[6], propeller: api.propellers[0], esc: api.escs[4], battery: api.batteries[4],
+    motor: api.motors[6], propeller: propellerById('propeller-p9045'), esc: api.escs[4], battery: api.batteries[4],
     electronics: api.electronics.filter((item) => item.required || item.id === 'electronics-lidar'),
   };
   assert.deepEqual(api.validateConfiguration(configuration), []);
@@ -361,7 +365,7 @@ for (const mission of ['agriculture', 'delivery', 'custom']) {
 for (const [payloadKg, levels] of [[0, []], [2, ['warning']], [4, ['error', 'error', 'warning']]]) {
   test(`professional advice preserves state, calculations and validation at ${payloadKg} kg payload`, () => {
     const configuration = { ...professionalEmpty, frame: api.frames[1], rotorCount: 4,
-      motor: api.motors[3], propeller: api.propellers[3], esc: api.escs[1], battery: api.batteries[3],
+      motor: api.motors[3], propeller: propellerById('propeller-p1555'), esc: api.escs[1], battery: api.batteries[3],
       electronics: api.electronics.filter((item) => item.required), payloadKg,
     };
     const before = structuredClone(configuration);
@@ -379,7 +383,7 @@ for (const [payloadKg, levels] of [[0, []], [2, ['warning']], [4, ['error', 'err
 for (const [payloadKg, expectedLevels] of [[0, []], [2, ['warning']], [4, ['error', 'error', 'warning']]]) {
   test(`recommendations preserve configuration, calculations and validation at ${payloadKg} kg payload`, () => {
     const configuration = { ...empty, frame: api.frames[1], rotorCount: 4,
-      motor: api.motors[3], propeller: api.propellers[3], esc: api.escs[1], battery: api.batteries[3],
+      motor: api.motors[3], propeller: propellerById('propeller-p1555'), esc: api.escs[1], battery: api.batteries[3],
       electronics: api.electronics.filter((item) => item.required), payloadKg,
     };
     const before = structuredClone(configuration);

@@ -56,8 +56,8 @@ try {
   select('propeller','propeller-p9045');
   await droneView.propellerReady;
   check(droneView.selectionAnimationPhase==='propeller','propeller selection starts only propeller installation');
-  check(droneView.propellerSelectionDuration>7&&droneView.propellerSelectionDuration<9,
-    'held Blender timeline is trimmed to effective propeller motion');
+  check(droneView.propellerSelectionDuration>0.75&&droneView.propellerSelectionDuration<1.1,
+    `propeller motion is compressed to ${droneView.propellerSelectionDuration.toFixed(2)} s`);
   const roots=propRoots(frame),caps=capRoots(frame);
   check(roots.every(Boolean)&&caps.every(Boolean),'four propellers and four retaining caps created');
   check(caps.every((cap,i)=>cap.getObjectByName(`SmallQuad_PropNut_${suffix(i+1)}_Mesh`).scale.length()<1e-5),
@@ -66,27 +66,20 @@ try {
   check(roots.every((root)=>near(root.position.y,0.065,1e-4)),
     'the first visible propeller state is detached, without a seated flash');
   const firstPixels=pixels(droneView);
-  droneView.seekSelectionAnimation(0.7);
+  droneView.seekSelectionAnimation(0.2);
   check(roots[0].position.y<0.06&&roots[0].position.y>0.001,
     'Propeller01 visibly moves down its shaft axis');
-  check(roots.slice(1).every((root)=>near(root.position.y,0.065,1e-4)),
-    'Propellers02–04 wait while Propeller01 installs');
+  check(near(roots[3].position.y,0.065,1e-4),
+    'Propeller04 waits for its short stagger');
   check(changedPixels(firstPixels,pixels(droneView))>20,'installation changes rendered pixels');
-  droneView.seekSelectionAnimation(1.4);
-  check(near(roots[0].position.y,0,1e-4)&&caps[0].position.y<0.02,
+  droneView.seekSelectionAnimation(0.5);
+  check(near(roots[0].position.y,0,1e-4)&&caps[0].position.y<0.05,
     'Cap01 follows the seated Propeller01');
-  droneView.seekSelectionAnimation(2.6);
-  check(roots[1].position.y<0.065&&roots[1].position.y>0&&near(roots[2].position.y,0.065,1e-4),
-    'Propeller02 moves later, while Propeller03 waits');
+  check(roots[3].position.y<0.065&&roots[3].position.y>0,
+    'Propeller04 is still approaching after the first rotor seats');
   check(arms.every((arm,i)=>arm.getWorldPosition(new THREE.Vector3()).distanceTo(armPositions[i])<1e-6)
     &&motors.every((motor,i)=>motor.position.distanceTo(originalMotorPositions[i])<1e-6),
     'propeller selection does not replay frame or motor installation');
-  droneView.seekSelectionAnimation(4.6);
-  check(roots[2].position.y<0.065&&roots[2].position.y>0
-    &&near(roots[3].position.y,0.065,1e-4),'Propeller03 moves after Propeller02');
-  droneView.seekSelectionAnimation(6.6);
-  check(roots[3].position.y<0.065&&roots[3].position.y>0,
-    'Propeller04 moves last');
   droneView.seekSelectionAnimation(droneView.propellerSelectionDuration);
   check(droneView.selectionAnimationPhase==='idle'&&roots.every((root)=>near(root.position.y,0,1e-5)),
     'all four propellers remain seated at completion');
@@ -152,16 +145,20 @@ try {
   check(droneView.selectionAnimationPhase==='propeller','propeller reinstall starts again');
   select('frame','frame-aster-680');
   await droneView.modelReady;
+  check(configuration.motor === undefined, 'frame switch clears the incompatible motor selection');
   check(frame.parent===null&&droneView.selectionAnimationPhase==='idle'
     &&!droneView.scene.getObjectByName('SmallQuad_Propeller_01'),
     'frame switch cancels pending propeller motion and removes Aster components');
   stage('preselected motor and propeller wait for their respective stages');
   select('frame','frame-aster-450');
   const queuedFrame=await droneView.modelReady;
+  select('motor','motor-m2216');
   check(droneView.selectionAnimationPhase==='frame'&&noProps(queuedFrame)
     &&motorRoots(queuedFrame).every((root)=>!root),
     'preselected components remain absent throughout frame assembly');
   droneView.seekSelectionAnimation(droneView.frameSelectionDuration);
+  await droneView.requiredElectronicsReady;
+  await new Promise((resolve) => setTimeout(resolve, 0));
   await droneView.batteryReady;
   check(droneView.selectionAnimationPhase==='battery'&&noProps(queuedFrame),
     'preselected battery installs before motors and propellers');

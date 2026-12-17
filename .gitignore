@@ -33,3 +33,6 @@ temp/
 .DS_Store
 Thumbs.db
 desktop.ini
+# Local audit and backup artifacts
+math_fix/
+REFACTOR_PLAN.md

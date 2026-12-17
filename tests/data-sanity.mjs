@@ -40,8 +40,27 @@ function checkComponent(category, item) {
   check(typeof item.id === 'string' && item.id.trim().length > 0, 'id must not be empty');
   check(typeof item.name === 'string' && item.name.trim().length > 0, 'name must not be empty');
   finiteNumbers(item, context);
-  if (category === 'electronics') nonNegative('weightKg');
-  else positive('weightKg');
+  const conceptualCoaxialMotor = category === 'motors' && item.coaxial === true;
+  if (conceptualCoaxialMotor) {
+    check(item.conceptual === true, 'conceptual coaxial motor must be marked conceptual');
+    for (const field of [
+      'weightKg', 'minVoltage', 'maxVoltage', 'averageCurrent', 'maxCurrent', 'maxThrustKg',
+    ]) {
+      check(item[field] === undefined,
+        `${field} must be omitted for conceptual coaxial motors (no invented specifications)`);
+    }
+    check(typeof item.baseMotorId === 'string' && item.baseMotorId.trim().length > 0,
+      'conceptual coaxial motor must reference a base VEGA motor for visual adaptation');
+  } else if (category === 'electronics') {
+    if (item.specificationsUnavailable === true) {
+      for (const field of ['weightKg', 'averagePowerW', 'operatingVoltage']) {
+        check(item[field] === undefined,
+          `${field} must be omitted when catalog specifications are unavailable (no invented specs)`);
+      }
+    } else {
+      nonNegative('weightKg');
+    }
+  } else positive('weightKg');
 
   switch (category) {
     case 'frames':
@@ -55,12 +74,15 @@ function checkComponent(category, item) {
       }
       break;
     case 'motors':
+      if (conceptualCoaxialMotor) break;
       positive('minVoltage', 'maxVoltage', 'averageCurrent', 'maxCurrent', 'maxThrustKg');
       check(item.maxVoltage >= item.minVoltage, 'maxVoltage must be >= minVoltage');
       check(item.maxCurrent >= item.averageCurrent, 'maxCurrent must be >= averageCurrent');
       break;
     case 'propellers':
       positive('diameterInch', 'pitchInch');
+      check(Number.isInteger(item.bladeCount) && item.bladeCount >= 2,
+        'bladeCount must be an integer >= 2');
       break;
     case 'escs':
       positive('minVoltage', 'maxVoltage', 'continuousCurrent', 'peakCurrent');
@@ -72,8 +94,14 @@ function checkComponent(category, item) {
       positive('voltage', 'capacityAh', 'maxContinuousCurrent');
       break;
     case 'electronics':
-      nonNegative('averagePowerW');
-      positive('operatingVoltage');
+      if (item.specificationsUnavailable === true) {
+        for (const field of ['weightKg', 'averagePowerW', 'operatingVoltage']) {
+          check(item[field] === undefined, `${field} must remain unspecified (no invented specs)`);
+        }
+      } else {
+        nonNegative('averagePowerW');
+        positive('operatingVoltage');
+      }
       check(typeof item.category === 'string' && item.category.trim().length > 0, 'category must not be empty');
       check(typeof item.required === 'boolean', 'required must be boolean');
       break;

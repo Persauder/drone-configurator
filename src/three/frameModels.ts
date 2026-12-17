@@ -19,6 +19,9 @@ const aster450Anchors = [
   'SmallQuad_CameraMount',
   'SmallQuad_AntennaMount',
   'SmallQuad_BatteryMount',
+  'SmallQuad_FlightControllerMount',
+  'SmallQuad_GNSSMount',
+  'SmallQuad_RCReceiverMount',
 ] as const;
 
 const genericFrames: FrameVariants = {
@@ -30,7 +33,17 @@ const genericFrames: FrameVariants = {
   },
 };
 
+const vegaFrames: FrameVariants = {
+  // Unresolved selection shows the neutral base core with zero arms.
+  base: { path: '/models/frames/vega/vega_core.glb' },
+  layouts: {
+    4: { path: '/models/frames/vega/vega_quad.glb' },
+    6: { path: '/models/frames/vega/vega_hexa.glb' },
+  },
+};
+
 const frameModels: Readonly<Record<string, FrameVariants>> = {
+  'frame-aster-680': vegaFrames,
   'frame-aster-450': {
     base: {
       path: '/models/frames/aster-450/aster_450_base.glb',
