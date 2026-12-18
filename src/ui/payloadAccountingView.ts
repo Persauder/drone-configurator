@@ -35,9 +35,11 @@ export interface PayloadAccountingDisplay {
   readonly tankCapacity: string;
   readonly liquidVolume: string;
   readonly liquidMass: string;
+  readonly remainingTankVolume: string;
   readonly currentFillPercent: string;
   readonly maximumFillByMass: string;
   readonly maximumFillByMassPercent: string;
+  readonly estimated: boolean;
   readonly overloaded: boolean;
   readonly overloadFeedback: string;
 }
@@ -63,28 +65,37 @@ export function buildPayloadAccountingDisplay(
     : accounting.maximumFillByMassPercent === undefined
       ? `${formatAccountingVolume(accounting.maximumFillByMassL)} (${formatAccountingPercent(undefined)})`
       : `${formatAccountingVolume(accounting.maximumFillByMassL)} (${formatAccountingPercent(accounting.maximumFillByMassPercent)})`;
+  const remainingTankVolumeL = accounting.tankCapacityL !== undefined
+    && accounting.currentLiquidVolumeL !== undefined
+    ? Math.max(0, accounting.tankCapacityL - accounting.currentLiquidVolumeL)
+    : undefined;
   const feedbackParts: string[] = [];
   const dryMassExceedsMtow = accounting.dryMassKg !== undefined
     && accounting.maximumTakeoffMassKg !== undefined
     && accounting.dryMassKg > accounting.maximumTakeoffMassKg + PAYLOAD_TOLERANCE;
   if (dryMassExceedsMtow) {
-    feedbackParts.push('Empty configuration already exceeds MTOW.');
+    feedbackParts.push('Installed components already exceed the frame mass limit.');
   } else {
+    const reductions: number[] = [];
     if (accounting.payloadExcessKg !== undefined
       && accounting.payloadExcessKg > PAYLOAD_TOLERANCE) {
-      feedbackParts.push(`Payload exceeds mass budget by ${formatAccountingMass(accounting.payloadExcessKg)}.`);
+      reductions.push(accounting.payloadExcessKg);
     }
     if (accounting.mtowMarginKg !== undefined
       && accounting.mtowMarginKg < -PAYLOAD_TOLERANCE) {
-      feedbackParts.push(`Maximum takeoff mass exceeded by ${formatAccountingMass(Math.abs(accounting.mtowMarginKg))}.`);
+      reductions.push(Math.abs(accounting.mtowMarginKg));
     }
-  }
-  if (accounting.tank && accounting.tankCapacityL !== undefined
-    && accounting.currentLiquidVolumeL !== undefined
-    && accounting.currentLiquidVolumeL > accounting.tankCapacityL + PAYLOAD_TOLERANCE) {
-    feedbackParts.push(`Tank capacity exceeded by ${formatAccountingVolume(
-      accounting.currentLiquidVolumeL - accounting.tankCapacityL,
-    )}.`);
+    if (accounting.tank && accounting.tankCapacityL !== undefined
+      && accounting.currentLiquidVolumeL !== undefined
+      && accounting.currentLiquidVolumeL > accounting.tankCapacityL + PAYLOAD_TOLERANCE) {
+      reductions.push(accounting.currentLiquidVolumeL - accounting.tankCapacityL);
+    }
+    if (reductions.length > 0) {
+      const reduction = Number(Math.max(...reductions).toFixed(2));
+      feedbackParts.push(mode === 'liquid'
+        ? `Reduce liquid volume by ${reduction} L.`
+        : `Reduce payload by ${reduction} kg.`);
+    }
   }
   return {
     mode,
@@ -102,9 +113,11 @@ export function buildPayloadAccountingDisplay(
     tankCapacity: formatAccountingVolume(accounting.tankCapacityL),
     liquidVolume: formatAccountingVolume(accounting.currentLiquidVolumeL),
     liquidMass: formatAccountingMass(accounting.liquidMassKg),
+    remainingTankVolume: formatAccountingVolume(remainingTankVolumeL),
     currentFillPercent: formatAccountingPercent(accounting.currentFillPercent),
     maximumFillByMass: maximumFill,
     maximumFillByMassPercent: formatAccountingPercent(accounting.maximumFillByMassPercent),
+    estimated: accounting.estimated,
     overloaded: accounting.overloaded,
     overloadFeedback: feedbackParts.join(' '),
   };

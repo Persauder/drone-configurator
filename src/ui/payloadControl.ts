@@ -44,17 +44,7 @@ const BAND_COLORS: Readonly<Record<PayloadLoadBand, string>> = {
   none: '#63788d',
 };
 
-/**
- * Single global payload control used by all frames. In standard mode it edits
- * payload mass in kg (allowing manual overload for educational validation); in
- * liquid tank mode the same control edits liquid volume in litres and never
- * exceeds the physical tank capacity.
- */
-export function createPayloadControl(
-  host: HTMLElement,
-  handlers: PayloadControlHandlers,
-): PayloadControl {
-  host.innerHTML = `
+export const PAYLOAD_CONTROL_MARKUP = `
     <div class="payload-control-inner" data-load-band="none">
       <div class="payload-topline">
         <label class="payload-label" for="workshop-payload">Payload</label>
@@ -66,9 +56,11 @@ export function createPayloadControl(
       <div class="payload-slider-row">
         <span class="payload-bound payload-min">0 kg</span>
         <div class="payload-slider-shell">
-          <div id="workshop-payload-track" class="payload-slider-track" aria-hidden="true"></div>
-          <div id="workshop-payload-marker" class="payload-slider-marker" role="img" aria-label="Mass limit" hidden></div>
-          <div id="workshop-payload-bubble" class="payload-slider-bubble" aria-hidden="true">0.0 kg</div>
+          <div class="payload-slider-rail">
+            <div id="workshop-payload-track" class="payload-slider-track" aria-hidden="true"></div>
+            <div id="workshop-payload-marker" class="payload-slider-marker" role="img" aria-label="Mass limit" hidden></div>
+            <div id="workshop-payload-bubble" class="payload-slider-bubble" aria-hidden="true">0.0 kg</div>
+          </div>
           <input id="workshop-payload-slider" class="payload-slider" type="range" min="0" max="10" step="0.1" value="0" aria-label="Payload slider" />
         </div>
         <span class="payload-bound payload-max">10 kg</span>
@@ -87,33 +79,49 @@ export function createPayloadControl(
       <div class="payload-meta">
         <span id="workshop-payload-load" class="payload-load">Frame payload usage: --</span>
         <span id="workshop-payload-remaining" class="payload-remaining">Remaining payload: --</span>
-      </div>
-      <div class="payload-liquid-meta" hidden>
-        <span id="workshop-payload-capacity">Tank capacity: --</span>
-        <span id="workshop-payload-fill">Tank fill: --</span>
-        <span id="workshop-payload-liquid-mass">Liquid mass: --</span>
-        <span id="workshop-payload-max-fill">Max fill by mass: --</span>
-      </div>
-      <div class="payload-accounting-meta">
-        <span id="workshop-payload-available">Available payload by mass: --</span>
-        <span id="workshop-payload-frame-limit">Frame payload limit: --</span>
-        <span id="workshop-payload-mtow-margin">MTOW margin: --</span>
-        <span id="workshop-payload-limiting">Limiting factor: --</span>
+        <span id="workshop-payload-remaining-tank" class="payload-remaining-tank" hidden>Remaining tank volume: --</span>
       </div>
       <details class="payload-accounting-details">
-        <summary>Payload and MTOW usage details</summary>
-        <div class="payload-accounting-grid">
-          <span>Current payload / liquid volume</span><span id="workshop-payload-current-detail">--</span>
-          <span>Dry mass</span><span id="workshop-payload-dry-mass">--</span>
-          <span>Payload excess</span><span id="workshop-payload-excess">--</span>
-          <span>Frame payload usage</span><span id="workshop-payload-frame-usage">--</span>
-          <span>Available payload usage</span><span id="workshop-payload-available-usage">--</span>
-          <span>MTOW usage</span><span id="workshop-payload-mtow-usage">--</span>
+        <summary>Payload and MTOW details</summary>
+        <div class="payload-detail-content">
+          <div class="payload-liquid-meta" hidden>
+            <span id="workshop-payload-capacity">Tank capacity: --</span>
+            <span id="workshop-payload-fill">Tank fill: --</span>
+            <span id="workshop-payload-liquid-mass">Liquid mass: --</span>
+            <span id="workshop-payload-max-fill">Max fill by mass: --</span>
+          </div>
+          <div class="payload-accounting-meta">
+            <span id="workshop-payload-available">Available payload by mass: --</span>
+            <span id="workshop-payload-frame-limit">Frame payload limit: --</span>
+            <span id="workshop-payload-mtow-margin">MTOW margin: --</span>
+            <span id="workshop-payload-limiting">Limiting factor: --</span>
+          </div>
+          <div class="payload-accounting-grid">
+            <span>Current payload / liquid volume</span><span id="workshop-payload-current-detail">--</span>
+            <span>Dry mass</span><span id="workshop-payload-dry-mass">--</span>
+            <span>Payload excess</span><span id="workshop-payload-excess">--</span>
+            <span>Frame payload usage</span><span id="workshop-payload-frame-usage">--</span>
+            <span>Available payload usage</span><span id="workshop-payload-available-usage">--</span>
+            <span>MTOW usage</span><span id="workshop-payload-mtow-usage">--</span>
+          </div>
         </div>
       </details>
       <p class="payload-error" role="status" hidden></p>
     </div>
   `;
+
+/**
+ * Single global payload control used by all frames. In standard mode it edits
+ * payload mass in kg (allowing manual overload for educational validation); in
+ * liquid tank mode the same control edits liquid volume in litres and never
+ * exceeds the physical tank capacity.
+ */
+export function createPayloadControl(
+  host: HTMLElement,
+  handlers: PayloadControlHandlers,
+): PayloadControl {
+  host.innerHTML = PAYLOAD_CONTROL_MARKUP;
+
   const wrapper = host.querySelector<HTMLElement>('.payload-control-inner')!;
   const label = host.querySelector<HTMLElement>('.payload-label')!;
   const numberInput = host.querySelector<HTMLInputElement>('#workshop-payload')!;
@@ -130,6 +138,7 @@ export function createPayloadControl(
   const maxLabel = host.querySelector<HTMLElement>('.payload-max')!;
   const loadLabel = host.querySelector<HTMLElement>('#workshop-payload-load')!;
   const remainingLabel = host.querySelector<HTMLElement>('#workshop-payload-remaining')!;
+  const remainingTankLabel = host.querySelector<HTMLElement>('#workshop-payload-remaining-tank')!;
   const liquidMeta = host.querySelector<HTMLElement>('.payload-liquid-meta')!;
   const capacityLabel = host.querySelector<HTMLElement>('#workshop-payload-capacity')!;
   const fillLabel = host.querySelector<HTMLElement>('#workshop-payload-fill')!;
@@ -258,27 +267,62 @@ export function createPayloadControl(
     if (document.activeElement !== numberInput) {
       numberInput.value = formatPayloadValue(model.value);
     }
-    loadLabel.textContent = `Frame payload usage: ${display.framePayloadUsage}`;
-    remainingLabel.textContent = `Remaining payload: ${display.remainingPayload}`;
-    availableLabel.textContent = `Available payload by mass: ${display.availablePayload}`;
-    frameLimitLabel.textContent = `Frame payload limit: ${display.framePayloadLimit}`;
-    mtowMarginLabel.textContent = `MTOW margin: ${display.mtowMargin}`;
+    const estimatedTitle = 'Includes approximate project estimates; derived payload and MTOW values are simulation estimates, not manufacturer-verified.';
+    const estimatedValue = (text: string, estimated: boolean): string =>
+      estimated && text !== '--' && text !== 'Unavailable' ? `~${text}` : text;
+    const setEstimatedTitle = (element: HTMLElement, estimated: boolean): void => {
+      if (estimated) {
+        element.title = estimatedTitle;
+        element.dataset.estimated = 'true';
+      } else {
+        element.removeAttribute('title');
+        delete element.dataset.estimated;
+      }
+    };
+    const accountingEstimated = display.estimated;
+    const setAccountingLabel = (
+      element: HTMLElement,
+      label: string,
+      value: string,
+      estimated = accountingEstimated,
+    ): void => {
+      element.textContent = `${label}: ${estimatedValue(value, estimated)}`;
+      setEstimatedTitle(element, estimated);
+    };
+    setAccountingLabel(loadLabel, 'Frame payload usage', display.framePayloadUsage);
+    setAccountingLabel(remainingLabel, 'Remaining payload', display.remainingPayload);
+    remainingTankLabel.hidden = model.mode !== 'liquid';
+    if (model.mode === 'liquid') {
+      remainingTankLabel.textContent = `Remaining tank volume: ${display.remainingTankVolume}`;
+      remainingTankLabel.title = 'Tank capacity minus current liquid volume; separate from the mass-based remaining payload.';
+    } else {
+      remainingTankLabel.textContent = '';
+      remainingTankLabel.removeAttribute('title');
+    }
+    setAccountingLabel(availableLabel, 'Available payload by mass', display.availablePayload);
+    setAccountingLabel(frameLimitLabel, 'Frame payload limit', display.framePayloadLimit);
+    setAccountingLabel(mtowMarginLabel, 'MTOW margin', display.mtowMargin);
     limitingLabel.textContent = `Limiting factor: ${display.limitingFactor}`;
     liquidMeta.hidden = model.mode !== 'liquid';
     if (model.mode === 'liquid') {
       capacityLabel.textContent = `Tank capacity: ${display.tankCapacity}`;
       fillLabel.textContent = `Tank fill: ${display.currentFillPercent}`;
       liquidMassLabel.textContent = `Liquid mass: ${display.liquidMass}`;
-      maxFillLabel.textContent = `Max fill by mass: ${display.maximumFillByMass}`;
+      setAccountingLabel(maxFillLabel, 'Max fill by mass', display.maximumFillByMass);
     }
     currentDetailLabel.textContent = display.mode === 'liquid'
       ? `Liquid volume: ${display.liquidVolume}`
       : `Current payload: ${display.current}`;
-    dryMassLabel.textContent = display.dryMass;
-    excessLabel.textContent = display.payloadExcess;
-    frameUsageLabel.textContent = display.framePayloadUsage;
-    availableUsageLabel.textContent = display.availablePayloadUsage;
-    mtowUsageLabel.textContent = display.mtowUsage;
+    dryMassLabel.textContent = estimatedValue(display.dryMass, accountingEstimated);
+    setEstimatedTitle(dryMassLabel, accountingEstimated);
+    excessLabel.textContent = estimatedValue(display.payloadExcess, accountingEstimated);
+    setEstimatedTitle(excessLabel, accountingEstimated);
+    frameUsageLabel.textContent = estimatedValue(display.framePayloadUsage, accountingEstimated);
+    setEstimatedTitle(frameUsageLabel, accountingEstimated);
+    availableUsageLabel.textContent = estimatedValue(display.availablePayloadUsage, accountingEstimated);
+    setEstimatedTitle(availableUsageLabel, accountingEstimated);
+    mtowUsageLabel.textContent = estimatedValue(display.mtowUsage, accountingEstimated);
+    setEstimatedTitle(mtowUsageLabel, accountingEstimated);
     const error = localError ?? (sliderDisplay.feedbackMessage || model.error);
     showError(error);
     numberInput.setAttribute('aria-invalid', String(

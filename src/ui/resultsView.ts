@@ -1,7 +1,9 @@
 import { configuration } from '../configurator/configuration';
 import { getDisplayResults } from '../configurator/configurationStatus';
+import { calculatePayloadAccounting } from '../configurator/payloadAccounting';
 import { getMissionRecommendations } from '../configurator/recommendations';
 import { missionOptions } from './appShell';
+import { buildValidationFeedback } from './validationFeedback';
 
 interface SummaryElements {
   mission: HTMLElement;
@@ -193,7 +195,10 @@ export function createResultsView(): ResultsView {
       ? `${summary.requiredVoltageMin.toFixed(1)}–${summary.requiredVoltageMax.toFixed(1)} V`
       : '--';
 
-    const messages = status.messages.filter((message) => message.level !== 'valid');
+    const feedback = buildValidationFeedback(
+      status.messages,
+      calculatePayloadAccounting(configuration),
+    );
     const hasError = status.state === 'invalid';
     const hasWarning = status.state === 'warning';
 
@@ -210,10 +215,10 @@ export function createResultsView(): ResultsView {
     elements.statusDot.classList.toggle('incomplete', status.state === 'incomplete');
     elements.messages.replaceChildren();
 
-    for (const message of messages) {
+    for (const item of feedback.items) {
       const listItem = document.createElement('li');
-      listItem.textContent = message.message;
-      listItem.classList.add(message.level);
+      listItem.textContent = item.text;
+      listItem.classList.add(item.level);
       elements.messages.append(listItem);
     }
     updateMissionRecommendations();

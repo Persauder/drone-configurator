@@ -6,6 +6,53 @@ import {
 } from '../configurator/payloadZones';
 import type { PayloadAccounting } from '../configurator/payloadAccounting';
 import { buildPayloadAccountingDisplay } from './payloadAccountingView';
+import { buildValidationFeedback } from './validationFeedback';
+
+/** Native range thumb diameter used by both the CSS rail inset and geometry helper. */
+export const PAYLOAD_SLIDER_THUMB_SIZE_PX = 16;
+export const PAYLOAD_SLIDER_THUMB_RADIUS_PX = PAYLOAD_SLIDER_THUMB_SIZE_PX / 2;
+
+export interface PayloadSliderGeometry {
+  readonly trackWidthPx: number;
+  readonly thumbSizePx: number;
+  readonly railInsetPx: number;
+  readonly railWidthPx: number;
+  readonly percent: number;
+  /** Native thumb-center position in shell pixels. */
+  readonly thumbCenterPx: number;
+  /** The same thumb center expressed relative to the inset rail (0..100%). */
+  readonly railPercent: number;
+}
+
+/**
+ * Single coordinate model for the range thumb, gradient track, bubble and
+ * marker. A native input thumb center travels from half a thumb width to
+ * width minus half a thumb width; the visual rail is inset by that same half
+ * thumb width so 0..100% on the rail maps exactly onto native thumb centers.
+ */
+export function calculatePayloadSliderGeometry(
+  valuePercent: number,
+  trackWidthPx: number,
+  thumbSizePx = PAYLOAD_SLIDER_THUMB_SIZE_PX,
+): PayloadSliderGeometry {
+  const percent = Number.isFinite(valuePercent)
+    ? Math.max(0, Math.min(100, valuePercent))
+    : 0;
+  const width = Number.isFinite(trackWidthPx) ? Math.max(0, trackWidthPx) : 0;
+  const thumb = Number.isFinite(thumbSizePx) ? Math.max(0, thumbSizePx) : 0;
+  const railInsetPx = thumb / 2;
+  const railWidthPx = Math.max(0, width - thumb);
+  const thumbCenterPx = railInsetPx + (railWidthPx * percent) / 100;
+  return Object.freeze({
+    trackWidthPx: width,
+    thumbSizePx: thumb,
+    railInsetPx,
+    railWidthPx,
+    percent,
+    thumbCenterPx,
+    railPercent: percent,
+  });
+}
 
 export interface PayloadSliderMarkerDisplay {
   readonly leftPercent: number;
@@ -67,26 +114,34 @@ export function buildPayloadSliderDisplay(
   const marker = zones.massLimitMarker
     ? {
       leftPercent: zones.massLimitMarker.positionPercent,
-      label: zones.massLimitMarker.label,
-      tooltip: zones.massLimitMarker.tooltip,
-      accessibleLabel: zones.massLimitMarker.accessibleLabel,
+      label: `${zones.estimated ? '~' : ''}${zones.massLimitMarker.label}`,
+      tooltip: `${zones.estimated ? 'Estimated mass-based limit. ' : ''}${zones.massLimitMarker.tooltip}`,
+      accessibleLabel: `${zones.estimated ? '~' : ''}${zones.massLimitMarker.accessibleLabel}`,
     }
     : undefined;
   const activeQuickFill = zones.mode === 'liquid'
     ? findActiveQuickFillPercent(zones.currentSelection, zones.sliderMax)
     : undefined;
+  const feedback = buildValidationFeedback(zones.currentValidationMessages, accounting);
+  const errorFeedbackText = feedback.items
+    .filter((item) => item.level === 'error')
+    .map((item) => item.text)
+    .join(' ');
   let feedbackMessage = '';
   if (zones.fullyInvalid && zones.persistentErrorCodes.length > 0) {
-    feedbackMessage = `Existing validation error(s) (${zones.persistentErrorCodes.join(', ')}) `
-      + 'make the entire payload range invalid; reducing payload cannot resolve them.';
+    feedbackMessage = errorFeedbackText
+      ? `${errorFeedbackText} Reducing payload will not resolve these errors.`
+      : 'Existing validation errors make the entire payload range invalid; reducing payload cannot resolve them.';
   } else if (zones.currentState === 'unknown') {
     feedbackMessage = zones.currentExplanation;
   } else if (zones.currentState === 'invalid') {
-    feedbackMessage = accountingDisplay?.overloadFeedback
-      || `Payload value is invalid under existing validation checks (${zones.currentValidationCodes.join(', ')}).`;
+    feedbackMessage = errorFeedbackText
+      || accountingDisplay?.overloadFeedback
+      || 'Configuration is invalid.';
   }
+  const detailMessage = feedbackMessage || zones.currentExplanation;
   const statusText = `Status: ${zones.currentLabel}`;
-  const ariaValueText = `${bubbleText}, ${zones.currentLabel}. ${zones.currentExplanation}`;
+  const ariaValueText = `${bubbleText}, ${zones.currentLabel}. ${detailMessage}`;
   return {
     gradient: buildZoneGradient(zones),
     bubbleText,

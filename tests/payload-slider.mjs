@@ -109,6 +109,7 @@ const SIMPLE_SELECTORS = [
   '.payload-max',
   '#workshop-payload-load',
   '#workshop-payload-remaining',
+  '#workshop-payload-remaining-tank',
   '.payload-liquid-meta',
   '#workshop-payload-capacity',
   '#workshop-payload-fill',
@@ -267,7 +268,8 @@ test('pure slider presentation builds segmented gradient, marker, bubble and acc
   assert.match(heavyDisplay.gradient, /#F87171/);
   assert.equal(heavyDisplay.state, 'invalid');
   assert.equal(heavyDisplay.statusText, 'Status: Invalid');
-  assert.match(heavyDisplay.feedbackMessage, /thrust-to-weight-insufficient/);
+  assert.equal(heavyDisplay.feedbackMessage, 'Insufficient thrust for the total mass.');
+  assert.doesNotMatch(heavyDisplay.feedbackMessage, /thrust-to-weight-insufficient/);
 
   const tankConfig = safeVega({
     rotorCount: 4,
@@ -307,8 +309,9 @@ test('pure slider presentation builds segmented gradient, marker, bubble and acc
     battery: byId(api.batteries, 'battery-b6-5000'),
   }));
   const electricalDisplay = api.buildPayloadSliderDisplay(invalidElectrical);
-  assert.match(electricalDisplay.feedbackMessage, /battery-voltage-too-high/);
-  assert.match(electricalDisplay.feedbackMessage, /cannot resolve them/i);
+  assert.match(electricalDisplay.feedbackMessage, /Selected battery voltage is too high/i);
+  assert.doesNotMatch(electricalDisplay.feedbackMessage, /battery-voltage-too-high/);
+  assert.match(electricalDisplay.feedbackMessage, /Reducing payload will not resolve/i);
 });
 
 test('slider control synchronizes native range, numeric input, bubble, marker and status', () => {
@@ -394,7 +397,8 @@ test('slider control synchronizes native range, numeric input, bubble, marker an
   assert.equal(bubble.textContent, '1.25 kg');
   assert.equal(zoneState.dataset.state, 'invalid');
   assert.equal(zoneState.textContent, 'Status: Invalid');
-  assert.match(error.textContent, /Payload exceeds mass budget by 0\.25 kg\./);
+  assert.equal(error.textContent, 'Reduce payload by 0.25 kg.');
+  assert.doesNotMatch(error.textContent, /frame-payload-exceeded/);
   assert.equal(error.hidden, false);
   assert.equal(numberInput.getAttribute('aria-invalid'), 'true');
   assert.match(slider.getAttribute('aria-valuetext'), /1\.25 kg.*Invalid/);
@@ -536,4 +540,133 @@ test('slider cache is reused during payload dragging and refreshed after compone
   assert.equal(api.getPayloadZoneCacheStats().misses, 3);
   assert.equal(elements['#workshop-payload-quick-fill'].hidden, true);
   control.destroy();
+});
+
+test('native thumb-center geometry aligns thumb, bubble, gradient and marker at key positions', () => {
+  const trackWidth = 238;
+  const thumbSize = 16;
+  const inset = thumbSize / 2;
+  const travel = trackWidth - thumbSize;
+  for (const percent of [0, 25, 50, 75, 100]) {
+    const geometry = api.calculatePayloadSliderGeometry(percent, trackWidth, thumbSize);
+    assert.equal(geometry.railInsetPx, inset);
+    assert.equal(geometry.railWidthPx, travel);
+    assert.equal(geometry.percent, percent);
+    assert.equal(geometry.railPercent, percent);
+    assertClose(geometry.thumbCenterPx, inset + (travel * percent) / 100, 1e-9);
+  }
+  assertClose(api.calculatePayloadSliderGeometry(-10, trackWidth).percent, 0);
+  assertClose(api.calculatePayloadSliderGeometry(140, trackWidth).percent, 100);
+
+  const screenshot = safeVega({
+    mission: 'agriculture',
+    rotorCount: 6,
+    motor: byId(api.motors, 'motor-m5010'),
+    propeller: byId(api.propellers, 'propeller-vega-v300'),
+    esc: byId(api.escs, 'esc-v70'),
+    battery: byId(api.batteries, 'battery-b12-16000'),
+    electronics: [...required, camera, byId(api.electronics, 'electronics-multispectral-camera')],
+    agriculturalModule: tank10,
+    payloadKg: 7.3,
+  });
+  const zones = api.calculatePayloadZones(screenshot);
+  const accounting = api.calculatePayloadAccounting(screenshot);
+  const display = api.buildPayloadSliderDisplay(zones, accounting);
+  assert.equal(display.bubbleText, '7.3 L');
+  assertClose(display.thumbPercent, 73, 1e-9, '7.3 L in a 10 L tank is 73%');
+  assert.equal(display.state, 'warning');
+  assert.equal(display.gradient,
+    'linear-gradient(to right, #34D399 0%, #34D399 63.5%, #FBBF24 63.5%, #FBBF24 100%)');
+  assert.ok(display.marker);
+  assertClose(display.marker.leftPercent, 100, 1e-9);
+  const geometry73 = api.calculatePayloadSliderGeometry(display.thumbPercent, trackWidth, thumbSize);
+  assertClose(geometry73.thumbCenterPx, 8 + 0.73 * (trackWidth - 16), 1e-9);
+  assert.equal(geometry73.railPercent, 73);
+
+  const accountingDisplay = api.buildPayloadAccountingDisplay(accounting);
+  assert.equal(accountingDisplay.current, '7.3 L');
+  assert.equal(accountingDisplay.currentFillPercent, '73%');
+  assert.equal(accountingDisplay.remainingPayload, '6.137 kg');
+  assert.equal(accountingDisplay.remainingTankVolume, '2.7 L');
+  assert.equal(accountingDisplay.estimated, true);
+
+  for (const percent of [0, 25, 50, 75, 100]) {
+    const value = (10 * percent) / 100;
+    const pointZones = api.calculatePayloadZones({ ...screenshot, payloadKg: value });
+    const pointDisplay = api.buildPayloadSliderDisplay(
+      pointZones,
+      api.calculatePayloadAccounting({ ...screenshot, payloadKg: value }),
+    );
+    assertClose(pointDisplay.thumbPercent, percent, 1e-9, `${percent}% thumb`);
+    assert.equal(pointDisplay.quickFillActivePercent, percent);
+    assert.equal(pointDisplay.bubbleText, api.formatSliderCurrentValue(value, 'L'));
+    const pointGeometry = api.calculatePayloadSliderGeometry(pointDisplay.thumbPercent, trackWidth, thumbSize);
+    assertClose(pointGeometry.thumbCenterPx, 8 + ((trackWidth - 16) * percent) / 100, 1e-9);
+  }
+});
+
+test('payload control separates remaining tank volume, marks estimates with ~ and collapses details', () => {
+  const screenshot = safeVega({
+    mission: 'agriculture',
+    rotorCount: 6,
+    motor: byId(api.motors, 'motor-m5010'),
+    propeller: byId(api.propellers, 'propeller-vega-v300'),
+    esc: byId(api.escs, 'esc-v70'),
+    battery: byId(api.batteries, 'battery-b12-16000'),
+    electronics: [...required, camera, byId(api.electronics, 'electronics-multispectral-camera')],
+    agriculturalModule: tank10,
+    payloadKg: 7.3,
+  });
+  const harness = createHarness(screenshot);
+  const { elements, dom, control } = harness;
+  assert.match(dom.host.innerHTML, /payload-slider-rail/);
+  assert.match(dom.host.innerHTML, /<details class="payload-accounting-details">\s*<summary>Payload and MTOW details<\/summary>/);
+  assert.doesNotMatch(dom.host.innerHTML, /<details[^>]*\bopen\b/);
+  const wrapper = elements['.payload-control-inner'];
+  assert.equal(elements['#workshop-payload-slider'].value, '7.3');
+  assert.equal(elements['#workshop-payload-bubble'].textContent, '7.3 L');
+  assert.equal(wrapper.style.getPropertyValue('--payload-thumb-position'), '73%');
+
+  const remaining = elements['#workshop-payload-remaining'];
+  const remainingTank = elements['#workshop-payload-remaining-tank'];
+  const load = elements['#workshop-payload-load'];
+  const available = elements['#workshop-payload-available'];
+  const frameLimit = elements['#workshop-payload-frame-limit'];
+  const mtowMargin = elements['#workshop-payload-mtow-margin'];
+  const maxFill = elements['#workshop-payload-max-fill'];
+  const dryMass = elements['#workshop-payload-dry-mass'];
+  const excess = elements['#workshop-payload-excess'];
+  const frameUsage = elements['#workshop-payload-frame-usage'];
+  const availableUsage = elements['#workshop-payload-available-usage'];
+  const mtowUsage = elements['#workshop-payload-mtow-usage'];
+  assert.equal(remainingTank.hidden, false);
+  assert.equal(remainingTank.textContent, 'Remaining tank volume: 2.7 L');
+  assert.match(remainingTank.title, /separate from the mass-based remaining payload/i);
+  assert.equal(remaining.textContent, 'Remaining payload: ~6.137 kg');
+  assert.equal(remaining.dataset.estimated, 'true');
+  assert.match(remaining.title, /simulation estimates/i);
+  assert.equal(load.textContent, 'Frame payload usage: ~48.67%');
+  assert.equal(available.textContent, 'Available payload by mass: ~13.437 kg');
+  assert.equal(frameLimit.textContent, 'Frame payload limit: ~15 kg');
+  assert.equal(mtowMargin.textContent, 'MTOW margin: ~+6.137 kg');
+  assert.equal(maxFill.textContent, 'Max fill by mass: ~10 L (100%)');
+  assert.equal(dryMass.textContent, '~10.563 kg');
+  assert.equal(excess.textContent, '~0 kg');
+  assert.equal(frameUsage.textContent, '~48.67%');
+  assert.equal(availableUsage.textContent, '~54.33%');
+  assert.equal(mtowUsage.textContent, '~74.43%');
+  assert.equal(elements['#workshop-payload-current-detail'].textContent, 'Liquid volume: 7.3 L');
+  assert.equal(elements['#workshop-payload-capacity'].textContent, 'Tank capacity: 10 L');
+  assert.equal(elements['#workshop-payload-fill'].textContent, 'Tank fill: 73%');
+  assert.equal(elements['#workshop-payload-liquid-mass'].textContent, 'Liquid mass: 7.3 kg');
+  control.destroy();
+
+  const standardHarness = createHarness(safeAster());
+  const standardRemaining = standardHarness.elements['#workshop-payload-remaining'];
+  const standardTank = standardHarness.elements['#workshop-payload-remaining-tank'];
+  assert.equal(standardTank.hidden, true);
+  assert.equal(standardTank.textContent, '');
+  assert.doesNotMatch(standardRemaining.textContent, /~/);
+  assert.equal(standardHarness.elements['.payload-error'].hidden, true);
+  standardHarness.control.destroy();
 });

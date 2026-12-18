@@ -90,6 +90,7 @@ export interface PayloadZones {
   readonly currentLabel: string;
   readonly currentExplanation: string;
   readonly currentValidationCodes: readonly string[];
+  readonly currentValidationMessages: readonly ValidationMessage[];
   readonly currentMessages: readonly string[];
   readonly validationCodes: readonly string[];
   readonly messages: readonly string[];
@@ -335,7 +336,7 @@ function buildZoneMap(
   const accountingZero = calculatePayloadAccounting(zeroPayloadConfig, options);
   const massStatus = getMassAccountingStatus(configuration, options);
   const missingSelections = getMissingRequiredSelections(configuration, options).map(
-    (selection) => selection.key,
+    (selection) => selection.phrase,
   );
   const conceptual = isCoaxialConcept(configuration);
   const missingInfo = missingSelections.length > 0 || !massStatus.complete || conceptual;
@@ -591,7 +592,7 @@ export function calculatePayloadZones(
     zoneMap.sliderMax,
   );
   const missingSelections = getMissingRequiredSelections(configuration, options).map(
-    (selection) => selection.key,
+    (selection) => selection.phrase,
   );
   const massStatus = getMassAccountingStatus(configuration, options);
   const conceptual = isCoaxialConcept(configuration);
@@ -641,6 +642,7 @@ export function calculatePayloadZones(
     currentLabel: PAYLOAD_ZONE_LABELS[currentState],
     currentExplanation,
     currentValidationCodes,
+    currentValidationMessages: Object.freeze([...currentMessages]),
     currentMessages: Object.freeze(currentMessageTexts),
     validationCodes: currentValidationCodes,
     messages: Object.freeze(currentMessageTexts),

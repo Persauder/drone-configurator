@@ -1,15 +1,4 @@
-import { getDisplayResults } from '../configurator/configurationStatus';
 import type { DroneConfiguration } from '../configurator/types';
-import {
-  resolveFrameLayoutProfileForConfiguration,
-  resolveFrameSpecificationForConfiguration,
-} from '../configurator/frameLayoutProfiles';
-import { getMissionProfile } from '../configurator/missionProfiles';
-import {
-  getPropulsionArchitecture,
-  getPropulsionConfigurationLabel,
-  isCoaxialConcept,
-} from '../configurator/propulsionArchitecture';
 import {
   renderContextualCatalogue,
   type CatalogueCategory,
@@ -17,6 +6,8 @@ import {
 import { VEGA_FRONT_CAMERA_TILT } from '../three/vegaInternalModels';
 import { createPayloadControl, type PayloadControl } from './payloadControl';
 import { renderMassBreakdownContent } from './massBreakdownView';
+import { WORKSHOP_INFO_CARD_MARKUP } from './workshopInfoMarkup';
+import { buildWorkshopInfoView } from './workshopInfoView';
 
 export interface WorkshopUIState {
   configuration: Readonly<DroneConfiguration>;
@@ -61,20 +52,6 @@ export interface WorkshopUI {
   destroy(): void;
 }
 
-const COMPONENT_KEYS = ['frame', 'rotorCount', 'motor', 'propeller', 'esc', 'battery'] as const;
-
-function presentKey(configuration: Readonly<DroneConfiguration>, key: string): boolean {
-  switch (key) {
-    case 'frame': return Boolean(configuration.frame);
-    case 'rotorCount': return resolveFrameLayoutProfileForConfiguration(configuration) !== undefined;
-    case 'motor': return Boolean(configuration.motor);
-    case 'propeller': return Boolean(configuration.propeller);
-    case 'esc': return Boolean(configuration.esc);
-    case 'battery': return Boolean(configuration.battery);
-    default: return false;
-  }
-}
-
 export function createWorkshopUI(
   container: HTMLElement,
   handlers: WorkshopUIHandlers,
@@ -86,35 +63,7 @@ export function createWorkshopUI(
   container.append(root);
 
   root.innerHTML = `
-    <section class="workshop-info-card" aria-label="Build information">
-      <div class="workshop-info-topline">
-        <span class="eyebrow">Assembly workshop</span>
-        <button type="button" class="workshop-link-button" data-workshop="back">← Missions</button>
-      </div>
-      <h2 id="workshop-mission-title">Choose a mission</h2>
-      <dl class="workshop-info-list">
-        <div><dt>Mission</dt><dd id="workshop-mission-name">—</dd></div>
-        <div><dt>Frame</dt><dd id="workshop-frame-name">No frame installed</dd></div>
-        <div><dt>Propulsion</dt><dd id="workshop-propulsion-label">Standard single-motor</dd></div>
-        <div><dt>Build progress</dt><dd id="workshop-progress-label">0 / 6</dd></div>
-        <div><dt>Total mass</dt><dd id="workshop-mass">--</dd></div>
-        <div id="workshop-mtow-row" hidden><dt>Mass / MTOW</dt><dd id="workshop-mtow"></dd></div>
-        <div><dt>Flight time</dt><dd id="workshop-flight-time">--</dd></div>
-        <div id="workshop-performance-provenance-row" hidden><dt>Performance basis</dt><dd id="workshop-performance-provenance">--</dd></div>
-      </dl>
-      <details id="workshop-mass-breakdown" class="workshop-mass-breakdown">
-        <summary>Mass breakdown</summary>
-        <div id="workshop-mass-breakdown-content" class="workshop-mass-breakdown-content"></div>
-      </details>
-      <div class="workshop-progress-track" role="progressbar" aria-label="Build progress" aria-valuemin="0" aria-valuemax="6" aria-valuenow="0">
-        <span id="workshop-progress-fill"></span>
-      </div>
-      <div id="workshop-payload-control" class="workshop-payload-control"></div>
-      <p id="workshop-status-line" class="workshop-status-line">Select the frame ghost or open the catalogue to begin.</p>
-      <div class="workshop-info-actions">
-        <button type="button" class="workshop-action-button" data-workshop="catalogue" aria-expanded="false">Component catalogue</button>
-      </div>
-    </section>
+    ${WORKSHOP_INFO_CARD_MARKUP}
 
     <div class="workshop-camera-controls" role="group" aria-label="Camera controls">
       <button type="button" data-camera="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
@@ -142,9 +91,6 @@ export function createWorkshopUI(
     <p class="workshop-hint">Click a ghost marker or component to configure it · Drag to orbit · Scroll to zoom</p>
   `;
 
-  const infoCard = root.querySelector<HTMLElement>('.workshop-info-card')!;
-  infoCard.style.maxHeight = 'calc(100% - 32px)';
-  infoCard.style.overflowY = 'auto';
   const missionTitle = root.querySelector<HTMLElement>('#workshop-mission-title')!;
   const missionName = root.querySelector<HTMLElement>('#workshop-mission-name')!;
   const frameName = root.querySelector<HTMLElement>('#workshop-frame-name')!;
@@ -153,14 +99,27 @@ export function createWorkshopUI(
   const progressFill = root.querySelector<HTMLElement>('#workshop-progress-fill')!;
   const progressTrack = root.querySelector<HTMLElement>('.workshop-progress-track')!;
   const mass = root.querySelector<HTMLElement>('#workshop-mass')!;
-  const mtowRow = root.querySelector<HTMLElement>('#workshop-mtow-row')!;
   const mtow = root.querySelector<HTMLElement>('#workshop-mtow')!;
   const flightTime = root.querySelector<HTMLElement>('#workshop-flight-time')!;
+  const thrustToWeight = root.querySelector<HTMLElement>('#workshop-thrust-to-weight')!;
   const performanceProvenanceRow = root.querySelector<HTMLElement>('#workshop-performance-provenance-row')!;
   const performanceProvenanceStatus = root.querySelector<HTMLElement>('#workshop-performance-provenance')!;
+  const performanceDetailElements = new Map<string, HTMLElement>([
+    ['average-current', root.querySelector<HTMLElement>('#workshop-performance-average-current')!],
+    ['maximum-current', root.querySelector<HTMLElement>('#workshop-performance-maximum-current')!],
+    ['average-power', root.querySelector<HTMLElement>('#workshop-performance-average-power')!],
+    ['total-thrust', root.querySelector<HTMLElement>('#workshop-performance-total-thrust')!],
+    ['battery-energy', root.querySelector<HTMLElement>('#workshop-performance-battery-energy')!],
+    ['usable-battery-energy', root.querySelector<HTMLElement>('#workshop-performance-usable-battery-energy')!],
+    ['required-voltage', root.querySelector<HTMLElement>('#workshop-performance-required-voltage')!],
+  ]);
   const payloadHost = root.querySelector<HTMLElement>('#workshop-payload-control')!;
   const massBreakdownHost = root.querySelector<HTMLElement>('#workshop-mass-breakdown-content')!;
+  const statusBlock = root.querySelector<HTMLElement>('#workshop-status-block')!;
+  const statusBadge = root.querySelector<HTMLElement>('#workshop-status-badge')!;
   const statusLine = root.querySelector<HTMLElement>('#workshop-status-line')!;
+  const validationCount = root.querySelector<HTMLElement>('#workshop-validation-count')!;
+  const validationMessages = root.querySelector<HTMLUListElement>('#workshop-validation-messages')!;
   const catalogueButton = root.querySelector<HTMLButtonElement>('[data-workshop="catalogue"]')!;
   const rgbPreviewButton = root.querySelector<HTMLButtonElement>('#workshop-rgb-preview-toggle')!;
   const cameraTiltControl = root.querySelector<HTMLElement>('#workshop-camera-tilt-control')!;
@@ -202,78 +161,76 @@ export function createWorkshopUI(
   const update = (state: WorkshopUIState): void => {
     lastState = state;
     const { configuration, missionSelected } = state;
-    const profile = getMissionProfile(configuration.mission);
-    missionTitle.textContent = missionSelected ? profile.name : 'Choose a mission';
-    missionName.textContent = missionSelected ? profile.name : '—';
-    frameName.textContent = configuration.frame?.name ?? 'No frame installed';
-    const architecture = getPropulsionArchitecture(configuration);
-    const coaxial = isCoaxialConcept(configuration);
-    root.dataset.propulsionArchitecture = architecture;
-    propulsionLabel.textContent = coaxial
-      ? `${getPropulsionConfigurationLabel(configuration)} · non-operational concept`
-      : getPropulsionConfigurationLabel(configuration);
-    const selectedCount = COMPONENT_KEYS.filter((key) => presentKey(configuration, key)).length;
-    progressLabel.textContent = `${selectedCount} / ${COMPONENT_KEYS.length}`;
-    progressFill.style.width = `${selectedCount / COMPONENT_KEYS.length * 100}%`;
-    progressTrack.setAttribute('aria-valuenow', String(selectedCount));
+    const view = buildWorkshopInfoView(configuration, missionSelected);
+    root.dataset.propulsionArchitecture = view.propulsionArchitecture;
+    missionTitle.textContent = view.missionTitle;
+    missionName.textContent = view.missionName;
+    frameName.textContent = view.frameName;
+    propulsionLabel.textContent = view.propulsionLabel;
+    progressLabel.textContent = `${view.selectedCount} / ${view.totalComponents}`;
+    progressFill.style.width = `${view.progressPercent}%`;
+    progressTrack.setAttribute('aria-valuenow', String(view.selectedCount));
 
-    const { status, summary, massAccounting, performanceProvenance } = getDisplayResults(configuration);
-    mass.textContent = configuration.frame && summary.totalMassKg !== undefined
-      ? `${summary.totalMassKg.toFixed(2)} kg${massAccounting.complete ? '' : ' (incomplete)'}`
-      : '--';
-    mass.title = massAccounting.complete
-      ? (massAccounting.estimated.length > 0
-        ? `Includes simulated estimates: ${massAccounting.estimated.join(', ')}`
-        : '')
-      : `Mass accounting incomplete - missing: ${massAccounting.missing.join(', ')}`;
+    const applyInfoValue = (
+      element: HTMLElement,
+      value: { readonly text: string; readonly title: string; readonly estimated: boolean },
+    ): void => {
+      element.textContent = value.text;
+      if (value.title) element.title = value.title;
+      else element.removeAttribute('title');
+      if (value.estimated) element.dataset.estimated = 'true';
+      else delete element.dataset.estimated;
+    };
+    applyInfoValue(mass, view.totalMass);
+    applyInfoValue(mtow, view.massMtow);
+    applyInfoValue(flightTime, view.flightTime);
+    applyInfoValue(thrustToWeight, view.thrustToWeight);
+
     renderMassBreakdownContent(massBreakdownHost, configuration);
-    const performanceAvailable = Boolean(configuration.motor || configuration.propeller);
-    performanceProvenanceRow.style.display = performanceAvailable ? 'flex' : 'none';
-    performanceProvenanceRow.hidden = !performanceAvailable;
-    if (performanceAvailable) {
-      performanceProvenanceStatus.textContent = performanceProvenance.estimated
-        ? 'Catalogue rating (estimated)'
-        : performanceProvenance.performanceDataAvailable && performanceProvenance.manufacturerVerified
-          ? 'Documented'
-          : 'Unavailable';
-      performanceProvenanceStatus.title = performanceProvenance.note;
-      performanceProvenanceStatus.dataset.provenance = performanceProvenance.estimated
-        ? 'estimated'
-        : performanceProvenance.unavailable ? 'unavailable' : 'documented';
-    }
-    flightTime.textContent = summary.estimatedFlightTimeMinutes !== undefined
-      ? `${performanceProvenance.estimated ? '~' : ''}${summary.estimatedFlightTimeMinutes.toFixed(1)} min`
-      : '--';
-    flightTime.title = summary.estimatedFlightTimeMinutes !== undefined && performanceProvenance.estimated
-      ? performanceProvenance.note
-      : '';
-    const limit = resolveFrameSpecificationForConfiguration(configuration)?.maxTakeoffWeightKg;
-    mtowRow.style.display = configuration.frame && !status.missing.length ? 'flex' : 'none';
-    mtowRow.hidden = mtowRow.style.display === 'none';
-    const ratio = summary.totalMassKg !== undefined && limit && limit > 0
-      ? (100 * summary.totalMassKg / limit).toFixed(1) + '%' : undefined;
-    mtow.textContent = limit === undefined ? '' : ratio === undefined
-      ? `Unknown / ${limit} kg`
-      : `${massAccounting.complete ? '' : 'Subtotal '}${ratio} of ${limit} kg`;
-    const messages = status.messages
-      .filter(item => item.code !== 'frame-payload-exceeded' && item.code !== 'tank-capacity-exceeded')
-      .sort((a, b) => Number(b.level === 'error') - Number(a.level === 'error'));
-    statusLine.replaceChildren();
-    if (status.state === 'valid') {
-      statusLine.textContent = 'Configuration complete and valid.';
-    } else if (status.state === 'incomplete' && !configuration.frame) {
-      statusLine.textContent = 'Select the frame ghost or open the catalogue to install a frame.';
-    } else {
-      for (const item of messages) {
-        const row = document.createElement('span');
-        row.style.display = 'block';
-        row.style.marginBottom = '4px';
-        row.style.color = item.level === 'error' ? '#ffa6a1' : '#f1d594';
-        row.textContent = item.message;
-        statusLine.append(row);
+    performanceProvenanceRow.hidden = !view.performanceAvailable;
+    performanceProvenanceRow.style.display = view.performanceAvailable ? '' : 'none';
+    for (const row of view.performanceDetails) {
+      if (row.id === 'provenance') {
+        if (view.performanceAvailable) {
+          performanceProvenanceStatus.textContent = row.text;
+          performanceProvenanceStatus.title = row.title;
+          performanceProvenanceStatus.dataset.provenance = row.provenanceStatus ?? 'unavailable';
+          delete performanceProvenanceStatus.dataset.estimated;
+        }
+        continue;
       }
+      const element = performanceDetailElements.get(row.id);
+      if (!element) continue;
+      element.textContent = row.text;
+      if (row.title) element.title = row.title;
+      else element.removeAttribute('title');
+      if (row.estimated) element.dataset.estimated = 'true';
+      else delete element.dataset.estimated;
     }
-    statusLine.hidden = !statusLine.textContent;
+
+    statusBlock.dataset.state = view.status.state;
+    statusBadge.dataset.state = view.status.state;
+    statusBadge.textContent = view.status.label;
+    statusLine.textContent = view.status.text;
+    if (view.status.title) statusLine.title = view.status.title;
+    else statusLine.removeAttribute('title');
+    validationCount.hidden = view.validationCount === 0;
+    validationCount.textContent = String(view.validationCount);
+    validationMessages.replaceChildren();
+    for (const item of view.validationItems) {
+      const listItem = document.createElement('li');
+      listItem.className = `workshop-validation-item is-${item.level}`;
+      listItem.dataset.level = item.level;
+      listItem.textContent = item.text;
+      validationMessages.append(listItem);
+    }
+    if (view.validationItems.length === 0) {
+      const listItem = document.createElement('li');
+      listItem.className = 'workshop-validation-item is-valid';
+      listItem.dataset.level = 'valid';
+      listItem.textContent = 'No validation issues.';
+      validationMessages.append(listItem);
+    }
 
     payloadControl.update(configuration);
 
