@@ -28,7 +28,13 @@ import {
   resolveFrameArmCounts,
   resolveFrameLayoutProfileForConfiguration,
 } from '../configurator/frameLayoutProfiles';
-import { filterEscsForFrame, orderEscsForCatalog } from '../configurator/escCompatibility';
+import {
+  evaluateEscCompatibility,
+  filterEscsForFrame,
+  getEscMassDisplay,
+  orderEscsForCatalog,
+  type EscCompatibilityEvaluation,
+} from '../configurator/escCompatibility';
 import { filterBatteriesForFrame, orderBatteriesForCatalog } from '../configurator/batteryCompatibility';
 import {
   AGRICULTURAL_MODULES_CATEGORY_ID,
@@ -60,6 +66,7 @@ export interface CatalogueOption {
   selectable: boolean;
   missing: readonly MissingPrerequisite[];
   reason?: string;
+  compatibilityPreview?: EscCompatibilityEvaluation;
 }
 
 export interface CatalogueCategory {
@@ -237,14 +244,45 @@ function specsForPropeller(
   ];
 }
 
-function specsForEsc(id: string): SpecRow[] {
+function specsForEsc(
+  id: string,
+  evaluation?: EscCompatibilityEvaluation,
+): SpecRow[] {
   const esc = escs.find((item) => item.id === id);
   if (!esc) return [];
+  const massDisplay = evaluation ? getEscMassDisplay(evaluation) : undefined;
+  const validPositive = (value: number | undefined): value is number =>
+    value !== undefined && Number.isFinite(value) && value > 0;
   return [
-    { label: 'Mass', value: `${esc.weightKg.toFixed(3)} kg` },
     { label: 'Topology', value: esc.topology === '4in1' ? '4-in-1 central' : 'Individual' },
-    { label: 'Voltage range', value: `${esc.minVoltage.toFixed(1)}–${esc.maxVoltage.toFixed(1)} V` },
-    { label: 'Continuous / peak', value: `${esc.continuousCurrent} A / ${esc.peakCurrent} A` },
+    {
+      label: 'Individual mass',
+      value: massDisplay?.individualMass
+        ?? (validPositive(esc.weightKg) ? `${esc.weightKg.toFixed(3)} kg` : 'Unavailable'),
+    },
+    {
+      label: 'Total ESC mass',
+      value: massDisplay?.totalMass
+        ?? (validPositive(esc.weightKg) ? `${esc.weightKg.toFixed(3)} kg` : 'Unavailable'),
+    },
+    {
+      label: 'Voltage range',
+      value: validPositive(esc.minVoltage) && validPositive(esc.maxVoltage)
+        ? `${esc.minVoltage.toFixed(1)}-${esc.maxVoltage.toFixed(1)} V`
+        : 'Unavailable',
+    },
+    {
+      label: 'Continuous current rating',
+      value: validPositive(esc.continuousCurrent) ? `${esc.continuousCurrent} A` : 'Unavailable',
+    },
+    {
+      label: 'Peak current rating',
+      value: validPositive(esc.peakCurrent) ? `${esc.peakCurrent} A` : 'Unavailable',
+    },
+    ...(evaluation ? [
+      { label: 'Compatibility', value: evaluation.label },
+      { label: 'Compatibility note', value: evaluation.explanation },
+    ] : []),
   ];
 }
 
@@ -379,6 +417,7 @@ function optionFromAvailability(
   specs: SpecRow[],
   availability: ComponentAvailability,
   quantity: string,
+  compatibilityPreview?: EscCompatibilityEvaluation,
 ): CatalogueOption {
   return {
     id,
@@ -390,6 +429,7 @@ function optionFromAvailability(
     selectable: availability.selectable,
     missing: availability.missing,
     reason: availability.reason,
+    ...(compatibilityPreview ? { compatibilityPreview } : {}),
   };
 }
 
@@ -506,6 +546,7 @@ function buildRotorCategory(context: DependencyContext): CatalogueCategory {
 function buildPropulsionCategory(
   id: 'motor' | 'propeller' | 'esc',
   context: DependencyContext,
+  configuration: Readonly<DroneConfiguration>,
 ): CatalogueCategory {
   const name = id === 'motor' ? 'Motors' : id === 'propeller' ? 'Propellers' : 'ESCs';
   const kind = 'propulsion' as const;
@@ -561,7 +602,15 @@ function buildPropulsionCategory(
             ? `${calculateEscQuantity(esc, armCount)} individual units`
             : 'Rotor configuration required';
       const availability = getOptionAvailability('esc', esc.id, context);
-      options.push(optionFromAvailability(esc.id, esc.name, specsForEsc(esc.id), availability, quantity));
+      const compatibilityPreview = evaluateEscCompatibility(configuration, esc);
+      options.push(optionFromAvailability(
+        esc.id,
+        esc.name,
+        specsForEsc(esc.id, compatibilityPreview),
+        availability,
+        quantity,
+        compatibilityPreview,
+      ));
     }
   }
   const fallback = getCategoryAvailability(id, context);
@@ -697,9 +746,9 @@ export function buildWorkshopCatalogue(
   const categories: CatalogueCategory[] = [
     buildFrameCategory(context),
     buildRotorCategory(context),
-    buildPropulsionCategory('motor', context),
-    buildPropulsionCategory('propeller', context),
-    buildPropulsionCategory('esc', context),
+    buildPropulsionCategory('motor', context, configuration),
+    buildPropulsionCategory('propeller', context, configuration),
+    buildPropulsionCategory('esc', context, configuration),
     buildBatteryCategory(context),
   ];
   const profile = getMissionProfile(context.mission);
@@ -851,6 +900,27 @@ export function renderContextualCatalogue(
       specs.className = 'catalogue-specs';
       specs.innerHTML = specList(option.specs);
       card.append(title, badge, quantity);
+      if (option.compatibilityPreview) {
+        const preview = option.compatibilityPreview;
+        const compatibilityBadge = document.createElement('span');
+        compatibilityBadge.className = `catalogue-compatibility-badge is-${preview.state}`;
+        compatibilityBadge.dataset.compatibility = preview.state;
+        compatibilityBadge.setAttribute('role', 'status');
+        compatibilityBadge.setAttribute(
+          'aria-label',
+          `ESC compatibility: ${preview.label} (educational catalogue model)`,
+        );
+        compatibilityBadge.title = preview.explanation;
+        const icon = document.createElement('span');
+        icon.className = 'catalogue-compatibility-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.textContent = preview.icon;
+        const label = document.createElement('span');
+        label.textContent = preview.label;
+        compatibilityBadge.append(icon, label);
+        card.dataset.compatibility = preview.state;
+        card.append(compatibilityBadge);
+      }
       if (option.specs.length > 0) card.append(specs);
       if (option.reason) {
         const reason = document.createElement('p');

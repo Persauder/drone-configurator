@@ -1325,6 +1325,41 @@ select:focus, input:focus { border-color: #397de3; box-shadow: 0 0 0 3px rgba(57
 .catalogue-badge.is-locked { color: #d2a46f; }
 .catalogue-badge.is-unavailable { color: #b28f86; }
 .catalogue-quantity { color: #a8bbd1; font-size: 10px; }
+.catalogue-compatibility-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  padding: 2px 7px;
+  border: 1px solid rgba(150, 170, 190, 0.45);
+  border-radius: 999px;
+  color: #c2cfdd;
+  background: rgba(74, 90, 107, 0.25);
+  font-size: 9.5px;
+  font-weight: 750;
+  line-height: 1.4;
+}
+.catalogue-compatibility-icon { font-weight: 900; }
+.catalogue-compatibility-badge.is-compatible {
+  color: #a7f3c4;
+  border-color: rgba(79, 209, 139, 0.55);
+  background: rgba(41, 120, 82, 0.22);
+}
+.catalogue-compatibility-badge.is-incomplete {
+  color: #f1d594;
+  border-color: rgba(224, 202, 78, 0.55);
+  background: rgba(110, 90, 27, 0.24);
+}
+.catalogue-compatibility-badge.is-incompatible {
+  color: #ffb3a8;
+  border-color: rgba(226, 87, 76, 0.6);
+  background: rgba(110, 40, 38, 0.25);
+}
+.catalogue-compatibility-badge.is-unverified {
+  color: #c2cfdd;
+  border-color: rgba(150, 170, 190, 0.45);
+  background: rgba(74, 90, 107, 0.25);
+}
 .catalogue-specs { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; font-size: 10px; }
 .catalogue-specs dt { color: #7f94ad; }
 .catalogue-specs dd { margin: 0; color: #d6e1ee; text-align: right; }

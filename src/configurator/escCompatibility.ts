@@ -1,5 +1,12 @@
 import { escs } from '../data/escs';
+import { calculateEscQuantity } from './calculator';
+import type { FrameLayoutProfileOptions } from './frameLayoutProfiles';
+import { resolvePropulsionProfile, isCoaxialConcept } from './propulsionArchitecture';
+import { resolveSpecificationMetadata } from './specificationProvenance';
+import type { SpecificationMetadata } from './specificationProvenance';
 import type { DroneConfiguration, ESC } from './types';
+import { validateCurrentRequirements, validateVoltageRequirements } from './validator';
+import type { ValidationMessage } from './validator';
 
 /**
  * Physical ESC availability per frame class. Aster 450 uses the central 4-in-1
@@ -117,4 +124,316 @@ export function getEscRecommendation(
     level: 'recommended',
     message: `Consider ${recommended.name} as the smallest ESC that covers this motor and battery.`,
   }];
+}
+
+export const ESC_COMPATIBILITY_STATES = [
+  'compatible',
+  'incompatible',
+  'incomplete',
+  'unverified',
+] as const;
+
+export type EscCompatibilityState = (typeof ESC_COMPATIBILITY_STATES)[number];
+
+export const ESC_COMPATIBILITY_STATE_LABELS: Readonly<Record<EscCompatibilityState, string>> =
+  Object.freeze({
+    compatible: 'Compatible',
+    incompatible: 'Incompatible',
+    incomplete: 'Incomplete',
+    unverified: 'Unverified',
+  });
+
+export const ESC_COMPATIBILITY_STATE_ICONS: Readonly<Record<EscCompatibilityState, string>> =
+  Object.freeze({
+    compatible: '\u2713',
+    incompatible: '\u2715',
+    incomplete: '\u2026',
+    unverified: '?',
+  });
+
+export type EscCompatibilityCandidate =
+  | ESC
+  | (Readonly<Partial<ESC>> & { readonly id: string });
+
+export interface EscCompatibilityProvenance extends SpecificationMetadata {
+  /** Existing Phase 2.3.1 ESC field metadata; no new metadata registry is created. */
+  readonly escFields: Readonly<Record<string, SpecificationMetadata | undefined>>;
+  readonly motorFields?: Readonly<Record<string, SpecificationMetadata | undefined>>;
+  readonly batteryFields?: Readonly<Record<string, SpecificationMetadata | undefined>>;
+}
+
+export interface EscCompatibilityEvaluation {
+  readonly escId: string;
+  readonly escName?: string;
+  readonly state: EscCompatibilityState;
+  readonly compatibilityState: EscCompatibilityState;
+  readonly compatible: boolean;
+  readonly label: string;
+  readonly icon: string;
+  /** Applicable existing voltage/current validation error messages only. */
+  readonly validationMessages: readonly ValidationMessage[];
+  readonly validationCodes: readonly string[];
+  /** Missing required selections: motor, battery and/or armLayout. */
+  readonly missingConfiguration: readonly string[];
+  /** Missing required catalogue specification fields (for example esc.minVoltage). */
+  readonly missingSpecifications: readonly string[];
+  readonly topology?: ESC['topology'];
+  /** Effective catalogue quantity used by the preview; undefined when not inferable. */
+  readonly quantity?: number;
+  /** Raw existing calculator quantity (`calculateEscQuantity`), if applicable. */
+  readonly calculatorQuantity: number;
+  /** Existing mass-breakdown category quantity semantics. */
+  readonly massBreakdownQuantity?: number;
+  readonly individualMassKg?: number;
+  readonly totalMassKg?: number;
+  readonly supportedByFrame: boolean;
+  readonly conceptual: boolean;
+  readonly educationalModelOnly: true;
+  readonly manufacturerCertified: false;
+  readonly explanation: string;
+  readonly provenance: EscCompatibilityProvenance;
+}
+
+const ESC_ELECTRICAL_VALIDATION_CODES: ReadonlySet<string> = new Set([
+  'motor-esc-voltage-incompatible',
+  'battery-voltage-too-low',
+  'battery-voltage-too-high',
+  'esc-continuous-current-too-low',
+  'battery-continuous-current-too-low',
+]);
+
+const ESC_REQUIRED_FIELDS = [
+  'weightKg', 'minVoltage', 'maxVoltage', 'continuousCurrent', 'peakCurrent',
+] as const;
+const MOTOR_REQUIRED_ESC_FIELDS = ['minVoltage', 'maxVoltage', 'maxCurrent'] as const;
+const BATTERY_REQUIRED_ESC_FIELDS = ['voltage', 'maxContinuousCurrent'] as const;
+
+function validPositiveNumber(value: number | undefined): value is number {
+  return value !== undefined && Number.isFinite(value) && value > 0;
+}
+
+function validNonNegativeNumber(value: number | undefined): value is number {
+  return value !== undefined && Number.isFinite(value) && value >= 0;
+}
+
+function contextualFieldMetadata(
+  category: 'esc' | 'motor' | 'battery',
+  componentId: string | undefined,
+  fields: readonly string[],
+): Readonly<Record<string, SpecificationMetadata | undefined>> {
+  const result: Record<string, SpecificationMetadata | undefined> = {};
+  for (const field of fields) {
+    result[field] = resolveSpecificationMetadata(category, componentId, field);
+  }
+  return Object.freeze(result);
+}
+
+function humanConfigurationList(keys: readonly string[]): string {
+  const labels = keys.map((key) => {
+    switch (key) {
+      case 'armLayout': return 'arm layout';
+      case 'esc': return 'candidate ESC';
+      default: return key;
+    }
+  });
+  if (labels.length <= 1) return labels[0] ?? '';
+  if (labels.length === 2) return `${labels[0]} and ${labels[1]}`;
+  return `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}`;
+}
+
+function formatEscMass(value: number | undefined, conceptual: boolean): string {
+  if (conceptual) return 'Unavailable (conceptual)';
+  return value === undefined ? 'Unavailable' : `${value.toFixed(3)} kg`;
+}
+
+/**
+ * Pure, non-mutating candidate ESC compatibility preview for the educational
+ * catalogue model. Reuses the existing validator voltage/current rules on a
+ * temporary configuration object; no calculation or validation formulas are
+ * duplicated and no state/scene/installation side effects are triggered.
+ */
+export function evaluateEscCompatibility(
+  configuration: Readonly<DroneConfiguration>,
+  candidateEsc: EscCompatibilityCandidate | string,
+  options?: FrameLayoutProfileOptions,
+): EscCompatibilityEvaluation {
+  const candidateId = typeof candidateEsc === 'string' ? candidateEsc : candidateEsc.id;
+  let candidate: Readonly<Partial<ESC>> & { readonly id: string };
+  let candidateFound = true;
+  if (typeof candidateEsc === 'string') {
+    const catalogEsc = escs.find((item) => item.id === candidateEsc);
+    if (catalogEsc) {
+      candidate = catalogEsc;
+    } else {
+      candidate = { id: candidateEsc };
+      candidateFound = false;
+    }
+  } else {
+    candidate = candidateEsc;
+  }
+
+  const missingConfiguration: string[] = [];
+  if (!candidateFound) missingConfiguration.push('esc');
+  if (!configuration.motor) missingConfiguration.push('motor');
+  if (!configuration.battery) missingConfiguration.push('battery');
+
+  const candidateEscForValidation = {
+    ...candidate,
+    topology: candidate.topology === '4in1' || candidate.topology === 'individual'
+      ? candidate.topology
+      : 'individual',
+  } as ESC;
+  const candidateConfiguration: DroneConfiguration = {
+    ...configuration,
+    esc: candidateEscForValidation,
+  };
+  const propulsionProfile = resolvePropulsionProfile(candidateConfiguration, options);
+  const armCount = propulsionProfile.armCount;
+  if (armCount === undefined) missingConfiguration.push('armLayout');
+
+  const missingSpecifications: string[] = [];
+  for (const field of ESC_REQUIRED_FIELDS) {
+    const value = candidate[field];
+    const valid = field === 'weightKg'
+      ? validNonNegativeNumber(value)
+      : validPositiveNumber(value);
+    if (!valid) missingSpecifications.push(`esc.${field}`);
+  }
+  if (candidate.topology !== '4in1' && candidate.topology !== 'individual') {
+    missingSpecifications.push('esc.topology');
+  }
+  if (configuration.motor) {
+    for (const field of MOTOR_REQUIRED_ESC_FIELDS) {
+      if (!validPositiveNumber(configuration.motor[field])) {
+        missingSpecifications.push(`motor.${field}`);
+      }
+    }
+  }
+  if (configuration.battery) {
+    for (const field of BATTERY_REQUIRED_ESC_FIELDS) {
+      if (!validPositiveNumber(configuration.battery[field])) {
+        missingSpecifications.push(`battery.${field}`);
+      }
+    }
+  }
+
+  const validationMessages = [
+    ...validateVoltageRequirements(candidateConfiguration),
+    ...validateCurrentRequirements(candidateConfiguration, options),
+  ]
+    .filter((message) => message.level === 'error'
+      && ESC_ELECTRICAL_VALIDATION_CODES.has(message.code))
+    .map((message) => Object.freeze({ ...message }));
+  const frozenValidationMessages = Object.freeze(validationMessages);
+  const conceptual = isCoaxialConcept(candidateConfiguration);
+  const state: EscCompatibilityState = validationMessages.length > 0
+    ? 'incompatible'
+    : missingConfiguration.length > 0
+      ? 'incomplete'
+      : conceptual || missingSpecifications.length > 0
+        ? 'unverified'
+        : 'compatible';
+
+  const topology = candidate.topology === '4in1' || candidate.topology === 'individual'
+    ? candidate.topology
+    : undefined;
+  const calculatorQuantity = topology === undefined
+    ? 0
+    : calculateEscQuantity(candidate as ESC, armCount);
+  const massBreakdownQuantity = topology === '4in1'
+    ? 1
+    : topology === 'individual' && armCount !== undefined
+      ? armCount
+      : undefined;
+  let quantity: number | undefined;
+  if (!conceptual) {
+    if (topology === '4in1') quantity = 1;
+    else if (topology === 'individual' && armCount !== undefined && armCount > 0) {
+      quantity = calculateEscQuantity(candidate as ESC, armCount);
+    }
+  }
+  const individualMassKg = validNonNegativeNumber(candidate.weightKg)
+    ? candidate.weightKg
+    : undefined;
+  const totalMassKg = individualMassKg !== undefined && quantity !== undefined
+    ? individualMassKg * quantity
+    : undefined;
+
+  const provenance: EscCompatibilityProvenance = Object.freeze({
+    sourceType: 'DERIVED_VALUE',
+    sourceReference:
+      'src/configurator/escCompatibility.ts; src/configurator/validator.ts; src/data/escs.ts; docs/mathematical-model/03-4-esc-compatibility.md',
+    estimated: false,
+    verificationStatus: 'derived',
+    note: 'Educational catalogue-model ESC compatibility preview derived from existing validator voltage/current rules and catalogue specifications. Not manufacturer-certified compatibility and not a guarantee of overall configuration validity.',
+    unit: 'count',
+    escFields: contextualFieldMetadata('esc', candidate.id, [
+      'weightKg', 'minVoltage', 'maxVoltage', 'continuousCurrent', 'peakCurrent',
+    ]),
+    ...(configuration.motor
+      ? { motorFields: contextualFieldMetadata('motor', configuration.motor.id, MOTOR_REQUIRED_ESC_FIELDS) }
+      : {}),
+    ...(configuration.battery
+      ? { batteryFields: contextualFieldMetadata('battery', configuration.battery.id, BATTERY_REQUIRED_ESC_FIELDS) }
+      : {}),
+  });
+
+  let explanation: string;
+  if (state === 'incompatible') {
+    const errorText = validationMessages.map((message) => message.message).join(' ');
+    const incompleteText = missingConfiguration.length > 0
+      ? ` Incomplete selections: ${humanConfigurationList(missingConfiguration)}.`
+      : '';
+    const missingSpecText = missingSpecifications.length > 0
+      ? ` Unavailable specifications: ${missingSpecifications.join(', ')}.`
+      : '';
+    explanation = `Incompatible in the educational catalogue model: ${errorText}${incompleteText}${missingSpecText}`;
+  } else if (state === 'incomplete') {
+    explanation = `Configuration incomplete for ESC compatibility: select ${humanConfigurationList(missingConfiguration)} to evaluate this candidate.`;
+  } else if (conceptual) {
+    explanation = 'Conceptual coaxial configuration: ESC electrical compatibility is unverified; no validated coaxial channel requirement, ESC mass or current is inferred in the educational catalogue model.';
+  } else if (state === 'unverified') {
+    explanation = `Required catalogue specifications unavailable: ${missingSpecifications.join(', ')}. Compatibility with this ESC cannot be verified.`;
+  } else {
+    explanation = 'Compatible in the educational catalogue model: all applicable catalogue voltage/current checks pass. Not manufacturer-certified and not a guarantee of overall drone validity.';
+  }
+
+  return Object.freeze({
+    escId: candidateId,
+    ...(typeof candidate.name === 'string' && candidate.name.length > 0
+      ? { escName: candidate.name }
+      : {}),
+    state,
+    compatibilityState: state,
+    compatible: state === 'compatible',
+    label: ESC_COMPATIBILITY_STATE_LABELS[state],
+    icon: ESC_COMPATIBILITY_STATE_ICONS[state],
+    validationMessages: frozenValidationMessages,
+    validationCodes: Object.freeze(frozenValidationMessages.map((message) => message.code)),
+    missingConfiguration: Object.freeze(missingConfiguration),
+    missingSpecifications: Object.freeze(missingSpecifications),
+    ...(topology ? { topology } : {}),
+    ...(quantity !== undefined ? { quantity } : {}),
+    calculatorQuantity,
+    ...(massBreakdownQuantity !== undefined ? { massBreakdownQuantity } : {}),
+    ...(individualMassKg !== undefined ? { individualMassKg } : {}),
+    ...(totalMassKg !== undefined ? { totalMassKg } : {}),
+    supportedByFrame: isEscSupportedByFrame(configuration.frame?.id, candidateId),
+    conceptual,
+    educationalModelOnly: true,
+    manufacturerCertified: false,
+    explanation,
+    provenance,
+  });
+}
+
+/** Compact display helpers for catalogue cards and QA reporting. */
+export function getEscMassDisplay(evaluation: EscCompatibilityEvaluation): {
+  readonly individualMass: string;
+  readonly totalMass: string;
+} {
+  return Object.freeze({
+    individualMass: formatEscMass(evaluation.individualMassKg, false),
+    totalMass: formatEscMass(evaluation.totalMassKg, evaluation.conceptual),
+  });
 }
