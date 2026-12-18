@@ -1,4 +1,4 @@
-import type { PayloadAccounting } from '../configurator/payloadAccounting';
+import { PAYLOAD_TOLERANCE, type PayloadAccounting } from '../configurator/payloadAccounting';
 
 export function formatAccountingMass(value: number | undefined, signed = false): string {
   if (value === undefined || !Number.isFinite(value)) return '--';
@@ -39,6 +39,7 @@ export interface PayloadAccountingDisplay {
   readonly maximumFillByMass: string;
   readonly maximumFillByMassPercent: string;
   readonly overloaded: boolean;
+  readonly overloadFeedback: string;
 }
 
 /** Pure display formatting for the existing compact payload control panel. */
@@ -62,6 +63,29 @@ export function buildPayloadAccountingDisplay(
     : accounting.maximumFillByMassPercent === undefined
       ? `${formatAccountingVolume(accounting.maximumFillByMassL)} (${formatAccountingPercent(undefined)})`
       : `${formatAccountingVolume(accounting.maximumFillByMassL)} (${formatAccountingPercent(accounting.maximumFillByMassPercent)})`;
+  const feedbackParts: string[] = [];
+  const dryMassExceedsMtow = accounting.dryMassKg !== undefined
+    && accounting.maximumTakeoffMassKg !== undefined
+    && accounting.dryMassKg > accounting.maximumTakeoffMassKg + PAYLOAD_TOLERANCE;
+  if (dryMassExceedsMtow) {
+    feedbackParts.push('Empty configuration already exceeds MTOW.');
+  } else {
+    if (accounting.payloadExcessKg !== undefined
+      && accounting.payloadExcessKg > PAYLOAD_TOLERANCE) {
+      feedbackParts.push(`Payload exceeds mass budget by ${formatAccountingMass(accounting.payloadExcessKg)}.`);
+    }
+    if (accounting.mtowMarginKg !== undefined
+      && accounting.mtowMarginKg < -PAYLOAD_TOLERANCE) {
+      feedbackParts.push(`Maximum takeoff mass exceeded by ${formatAccountingMass(Math.abs(accounting.mtowMarginKg))}.`);
+    }
+  }
+  if (accounting.tank && accounting.tankCapacityL !== undefined
+    && accounting.currentLiquidVolumeL !== undefined
+    && accounting.currentLiquidVolumeL > accounting.tankCapacityL + PAYLOAD_TOLERANCE) {
+    feedbackParts.push(`Tank capacity exceeded by ${formatAccountingVolume(
+      accounting.currentLiquidVolumeL - accounting.tankCapacityL,
+    )}.`);
+  }
   return {
     mode,
     current,
@@ -82,5 +106,6 @@ export function buildPayloadAccountingDisplay(
     maximumFillByMass: maximumFill,
     maximumFillByMassPercent: formatAccountingPercent(accounting.maximumFillByMassPercent),
     overloaded: accounting.overloaded,
+    overloadFeedback: feedbackParts.join(' '),
   };
 }

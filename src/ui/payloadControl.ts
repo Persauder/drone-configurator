@@ -10,9 +10,20 @@ import {
   type PayloadAccounting,
 } from '../configurator/payloadAccounting';
 import {
+  calculatePayloadZones,
+  getPayloadQuickFillValues,
+  PAYLOAD_QUICK_FILL_PERCENTAGES,
+  type PayloadZones,
+} from '../configurator/payloadZones';
+import {
   buildPayloadAccountingDisplay,
   type PayloadAccountingDisplay,
 } from './payloadAccountingView';
+import {
+  buildPayloadSliderDisplay,
+  type PayloadSliderDisplay,
+} from './payloadSliderView';
+import { WATER_KG_PER_LITRE } from '../data/agriculturalModules';
 import type { PayloadLoadBand } from '../configurator/agriculturalModules';
 
 export interface PayloadControlHandlers {
@@ -54,8 +65,24 @@ export function createPayloadControl(
       </div>
       <div class="payload-slider-row">
         <span class="payload-bound payload-min">0 kg</span>
-        <input id="workshop-payload-slider" class="payload-slider" type="range" min="0" max="10" step="0.1" value="0" aria-label="Payload slider" />
+        <div class="payload-slider-shell">
+          <div id="workshop-payload-track" class="payload-slider-track" aria-hidden="true"></div>
+          <div id="workshop-payload-marker" class="payload-slider-marker" role="img" aria-label="Mass limit" hidden></div>
+          <div id="workshop-payload-bubble" class="payload-slider-bubble" aria-hidden="true">0.0 kg</div>
+          <input id="workshop-payload-slider" class="payload-slider" type="range" min="0" max="10" step="0.1" value="0" aria-label="Payload slider" />
+        </div>
         <span class="payload-bound payload-max">10 kg</span>
+      </div>
+      <div class="payload-slider-caption">
+        <span id="workshop-payload-marker-text" class="payload-slider-marker-text" hidden>Mass limit: --</span>
+        <span id="workshop-payload-zone-state" class="payload-slider-state" data-state="unknown">Status: --</span>
+      </div>
+      <div id="workshop-payload-quick-fill" class="payload-quick-fill" hidden>
+        <button type="button" class="payload-quick-fill-button" data-quick-fill="0">0%</button>
+        <button type="button" class="payload-quick-fill-button" data-quick-fill="25">25%</button>
+        <button type="button" class="payload-quick-fill-button" data-quick-fill="50">50%</button>
+        <button type="button" class="payload-quick-fill-button" data-quick-fill="75">75%</button>
+        <button type="button" class="payload-quick-fill-button" data-quick-fill="100">100%</button>
       </div>
       <div class="payload-meta">
         <span id="workshop-payload-load" class="payload-load">Frame payload usage: --</span>
@@ -92,6 +119,13 @@ export function createPayloadControl(
   const numberInput = host.querySelector<HTMLInputElement>('#workshop-payload')!;
   const unit = host.querySelector<HTMLElement>('.payload-unit')!;
   const slider = host.querySelector<HTMLInputElement>('#workshop-payload-slider')!;
+  const track = host.querySelector<HTMLElement>('#workshop-payload-track')!;
+  const markerElement = host.querySelector<HTMLElement>('#workshop-payload-marker')!;
+  const bubble = host.querySelector<HTMLElement>('#workshop-payload-bubble')!;
+  const markerText = host.querySelector<HTMLElement>('#workshop-payload-marker-text')!;
+  const zoneStateLabel = host.querySelector<HTMLElement>('#workshop-payload-zone-state')!;
+  const quickFill = host.querySelector<HTMLElement>('#workshop-payload-quick-fill')!;
+  const quickFillButtons = [...host.querySelectorAll<HTMLButtonElement>('[data-quick-fill]')];
   const minLabel = host.querySelector<HTMLElement>('.payload-min')!;
   const maxLabel = host.querySelector<HTMLElement>('.payload-max')!;
   const loadLabel = host.querySelector<HTMLElement>('#workshop-payload-load')!;
@@ -115,8 +149,11 @@ export function createPayloadControl(
 
   let currentModel: PayloadControlModel | undefined;
   let currentAccounting: PayloadAccounting | undefined;
+  let currentZones: PayloadZones | undefined;
+  let lastTrackGradient = '';
   let localError: string | undefined;
   let disposed = false;
+  const quickFillListeners: Array<{ button: HTMLButtonElement; listener: () => void }> = [];
 
   const showError = (message: string | undefined): void => {
     if (message) {
@@ -131,32 +168,93 @@ export function createPayloadControl(
   const render = (
     model: PayloadControlModel,
     accounting: PayloadAccounting,
+    zones: PayloadZones,
   ): void => {
     const display: PayloadAccountingDisplay = buildPayloadAccountingDisplay(accounting);
+    const sliderDisplay: PayloadSliderDisplay = buildPayloadSliderDisplay(zones, accounting);
     currentModel = model;
     currentAccounting = accounting;
+    currentZones = zones;
     wrapper.dataset.loadBand = model.loadBand;
     wrapper.dataset.mode = model.mode;
+    wrapper.dataset.zoneState = sliderDisplay.state;
     wrapper.classList.toggle('is-liquid', model.mode === 'liquid');
     wrapper.classList.toggle('is-disabled', model.disabled);
     wrapper.classList.toggle('is-overloaded', model.overloaded || display.overloaded);
     wrapper.style.setProperty('--payload-fill', `${Math.max(0, Math.min(100, model.sliderPercent))}%`);
     wrapper.style.setProperty('--payload-accent', BAND_COLORS[model.loadBand]);
+    wrapper.style.setProperty('--payload-thumb-position', `${sliderDisplay.thumbPercent}%`);
+    if (sliderDisplay.gradient !== lastTrackGradient) {
+      track.style.background = sliderDisplay.gradient;
+      lastTrackGradient = sliderDisplay.gradient;
+    }
+    track.setAttribute('aria-hidden', 'true');
     label.textContent = model.label;
     unit.textContent = model.unit;
-    numberInput.min = String(model.min);
-    numberInput.step = String(model.step);
+    numberInput.min = String(zones.sliderMin);
+    numberInput.step = String(zones.sliderStep);
     numberInput.setAttribute('aria-label', `${model.label} (${model.unit})`);
-    slider.min = String(model.min);
-    slider.max = String(model.max);
-    slider.step = String(model.step);
+    slider.min = String(zones.sliderMin);
+    slider.max = String(zones.sliderMax);
+    slider.step = String(zones.sliderStep);
     slider.disabled = model.disabled;
     numberInput.disabled = model.disabled;
     slider.setAttribute('aria-label', `${model.label} slider (${model.unit})`);
-    slider.setAttribute('aria-valuetext', `${formatPayloadValue(model.sliderValue)} ${model.unit}`);
-    slider.value = String(model.sliderValue);
-    minLabel.textContent = `${model.min} ${model.unit}`;
-    maxLabel.textContent = `${model.max} ${model.unit}`;
+    slider.setAttribute('aria-valuetext', sliderDisplay.ariaValueText);
+    slider.title = zones.rangeExplanation;
+    slider.value = String(zones.currentSliderValue);
+    minLabel.textContent = `${zones.sliderMin} ${model.unit}`;
+    maxLabel.textContent = `${zones.sliderMax} ${model.unit}`;
+    bubble.textContent = sliderDisplay.bubbleText;
+    if (sliderDisplay.marker) {
+      markerElement.hidden = false;
+      markerElement.style.left = `${sliderDisplay.marker.leftPercent}%`;
+      markerElement.title = sliderDisplay.marker.tooltip;
+      markerElement.setAttribute('aria-label', sliderDisplay.marker.accessibleLabel);
+      markerText.hidden = false;
+      markerText.textContent = sliderDisplay.marker.label;
+      markerText.title = sliderDisplay.marker.tooltip;
+    } else {
+      markerElement.hidden = true;
+      markerElement.style.left = '';
+      markerElement.removeAttribute('title');
+      markerElement.setAttribute('aria-label', 'Mass limit unavailable');
+      markerText.hidden = true;
+      markerText.textContent = '';
+      markerText.removeAttribute('title');
+    }
+    zoneStateLabel.textContent = sliderDisplay.statusText;
+    zoneStateLabel.dataset.state = sliderDisplay.state;
+    zoneStateLabel.setAttribute('aria-label', `Payload validation status: ${zones.currentLabel}`);
+    const liquidMode = zones.mode === 'liquid';
+    quickFill.hidden = !liquidMode;
+    if (liquidMode) {
+      const quickFillValues = getPayloadQuickFillValues(zones.sliderMax);
+      for (const button of quickFillButtons) {
+        const percent = Number(button.dataset.quickFill);
+        const percentIndex = PAYLOAD_QUICK_FILL_PERCENTAGES.indexOf(percent);
+        const value = percentIndex >= 0 ? quickFillValues[percentIndex] : undefined;
+        const active = sliderDisplay.quickFillActivePercent === percent;
+        button.classList.toggle('is-active', active);
+        button.dataset.active = String(active);
+        button.setAttribute('aria-pressed', String(active));
+        button.disabled = model.disabled;
+        const valueText = value !== undefined
+          ? `${formatPayloadValue(value)} L`
+          : `${percent}%`;
+        button.title = `${percent}% of ${model.tankName ?? 'tank'} tank (${valueText})`;
+        button.setAttribute(
+          'aria-label',
+          `Fill ${model.tankName ?? 'tank'} to ${percent}% (${valueText})`,
+        );
+      }
+    } else {
+      for (const button of quickFillButtons) {
+        button.classList.remove('is-active');
+        button.dataset.active = 'false';
+        button.setAttribute('aria-pressed', 'false');
+      }
+    }
     if (document.activeElement !== numberInput) {
       numberInput.value = formatPayloadValue(model.value);
     }
@@ -181,9 +279,11 @@ export function createPayloadControl(
     frameUsageLabel.textContent = display.framePayloadUsage;
     availableUsageLabel.textContent = display.availablePayloadUsage;
     mtowUsageLabel.textContent = display.mtowUsage;
-    const error = localError ?? model.error;
+    const error = localError ?? (sliderDisplay.feedbackMessage || model.error);
     showError(error);
-    numberInput.setAttribute('aria-invalid', String(Boolean(error)));
+    numberInput.setAttribute('aria-invalid', String(
+      Boolean(localError ?? model.error) || zones.currentState === 'invalid',
+    ));
   };
 
   const inputOptions = (model: PayloadControlModel) => ({
@@ -236,7 +336,9 @@ export function createPayloadControl(
   const onNumberBlur = (): void => {
     onNumberChange();
     localError = undefined;
-    if (currentModel && currentAccounting) render(currentModel, currentAccounting);
+    if (currentModel && currentAccounting && currentZones) {
+      render(currentModel, currentAccounting, currentZones);
+    }
   };
 
   const onNumberKeyDown = (event: KeyboardEvent): void => {
@@ -253,7 +355,7 @@ export function createPayloadControl(
     if (!Number.isFinite(parsedNumber)) return;
     const parsed = parsePayloadInput(model.mode, parsedNumber, inputOptions(model));
     if (!parsed.ok || parsed.value === undefined) {
-      if (currentAccounting) render(model, currentAccounting);
+      if (currentAccounting && currentZones) render(model, currentAccounting, currentZones);
       return;
     }
     localError = undefined;
@@ -265,14 +367,34 @@ export function createPayloadControl(
   numberInput.addEventListener('blur', onNumberBlur);
   numberInput.addEventListener('keydown', onNumberKeyDown);
   slider.addEventListener('input', onSliderInput);
+  for (const button of quickFillButtons) {
+    const listener = (): void => {
+      const model = currentModel;
+      if (!model || model.disabled || model.mode !== 'liquid') return;
+      const percent = Number(button.dataset.quickFill);
+      if (!Number.isFinite(percent)) return;
+      const index = PAYLOAD_QUICK_FILL_PERCENTAGES.indexOf(percent);
+      if (index < 0) return;
+      const values = getPayloadQuickFillValues(model.max);
+      const volumeL = values[index];
+      if (volumeL === undefined || !Number.isFinite(volumeL)) return;
+      localError = undefined;
+      handlers.onPayloadChange(volumeL * WATER_KG_PER_LITRE);
+    };
+    button.addEventListener('click', listener);
+    quickFillListeners.push({ button, listener });
+  }
 
   return {
     update(configuration) {
       if (disposed) return;
       if (document.activeElement !== numberInput) localError = undefined;
+      const accounting = calculatePayloadAccounting(configuration);
+      const zones = calculatePayloadZones(configuration);
       render(
         buildPayloadControlModel(configuration),
-        calculatePayloadAccounting(configuration),
+        accounting,
+        zones,
       );
     },
     destroy() {
@@ -283,6 +405,10 @@ export function createPayloadControl(
       numberInput.removeEventListener('blur', onNumberBlur);
       numberInput.removeEventListener('keydown', onNumberKeyDown);
       slider.removeEventListener('input', onSliderInput);
+      for (const { button, listener } of quickFillListeners) {
+        button.removeEventListener('click', listener);
+      }
+      quickFillListeners.length = 0;
       host.replaceChildren();
     },
   };
