@@ -163,6 +163,7 @@ export interface EscCompatibilityProvenance extends SpecificationMetadata {
 }
 
 export interface EscCompatibilityEvaluation {
+  readonly kind: 'esc';
   readonly escId: string;
   readonly escName?: string;
   readonly state: EscCompatibilityState;
@@ -399,6 +400,7 @@ export function evaluateEscCompatibility(
   }
 
   return Object.freeze({
+    kind: 'esc',
     escId: candidateId,
     ...(typeof candidate.name === 'string' && candidate.name.length > 0
       ? { escName: candidate.name }

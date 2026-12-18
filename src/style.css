@@ -936,6 +936,8 @@ select:focus, input:focus { border-color: #397de3; box-shadow: 0 0 0 3px rgba(57
 .mass-breakdown-row.mass-breakdown-total { margin-top: 3px; padding-top: 6px; border-top: 1px solid rgba(95, 122, 150, 0.26); }
 .mass-breakdown-row.mass-breakdown-total .mass-breakdown-label { color: #d7e6f7; font-weight: 750; }
 .mass-breakdown-empty { margin: 0; color: #7f94ad; font-size: 9.5px; }
+.mass-breakdown-subheading { margin-top: 5px; padding-top: 6px; border-top: 1px solid rgba(95, 122, 150, 0.26); color: #b9cce0; font-size: 9.5px; font-weight: 750; letter-spacing: 0.01em; }
+.mass-breakdown-battery-row .mass-breakdown-label { color: #9fb4cb; }
 .workshop-progress-track { height: 4px; margin: 12px 0 13px; overflow: hidden; border-radius: 999px; background: #223347; }
 .workshop-progress-track span { display: block; width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #438fff, #67c5df); transition: width 180ms ease; }
 .workshop-payload-control { margin-top: 10px; }
@@ -1360,6 +1362,28 @@ select:focus, input:focus { border-color: #397de3; box-shadow: 0 0 0 3px rgba(57
   border-color: rgba(150, 170, 190, 0.45);
   background: rgba(74, 90, 107, 0.25);
 }
+.catalogue-battery-comparison {
+  display: grid;
+  gap: 3px;
+  margin-top: 2px;
+  padding: 7px 8px;
+  border: 1px solid rgba(95, 122, 150, 0.26);
+  border-radius: 7px;
+  background: rgba(13, 24, 37, 0.48);
+  font-size: 9.5px;
+}
+.catalogue-battery-comparison h4 {
+  margin: 0 0 2px;
+  color: #b9cce0;
+  font-size: 9.5px;
+  font-weight: 750;
+  letter-spacing: 0.01em;
+}
+.catalogue-battery-delta { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: #9fb4cb; }
+.catalogue-battery-delta-value { flex: 0 0 auto; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.catalogue-battery-delta.is-positive .catalogue-battery-delta-value { color: #9be7bb; }
+.catalogue-battery-delta.is-negative .catalogue-battery-delta-value { color: #ffb3a8; }
+.catalogue-battery-delta.is-neutral .catalogue-battery-delta-value { color: #b7c6d7; }
 .catalogue-specs { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; font-size: 10px; }
 .catalogue-specs dt { color: #7f94ad; }
 .catalogue-specs dd { margin: 0; color: #d6e1ee; text-align: right; }

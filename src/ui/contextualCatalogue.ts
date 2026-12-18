@@ -35,7 +35,14 @@ import {
   orderEscsForCatalog,
   type EscCompatibilityEvaluation,
 } from '../configurator/escCompatibility';
-import { filterBatteriesForFrame, orderBatteriesForCatalog } from '../configurator/batteryCompatibility';
+import {
+  evaluateBatteryCompatibility,
+  filterBatteriesForFrame,
+  getBatteryDisplayValues,
+  orderBatteriesForCatalog,
+  type BatteryComparison,
+  type BatteryCompatibilityEvaluation,
+} from '../configurator/batteryCompatibility';
 import {
   AGRICULTURAL_MODULES_CATEGORY_ID,
   getAgriculturalModuleOptionAvailability,
@@ -66,7 +73,8 @@ export interface CatalogueOption {
   selectable: boolean;
   missing: readonly MissingPrerequisite[];
   reason?: string;
-  compatibilityPreview?: EscCompatibilityEvaluation;
+  compatibilityPreview?: EscCompatibilityEvaluation | BatteryCompatibilityEvaluation;
+  batteryComparison?: BatteryComparison;
 }
 
 export interface CatalogueCategory {
@@ -286,14 +294,46 @@ function specsForEsc(
   ];
 }
 
-function specsForBattery(id: string): SpecRow[] {
+function specsForBattery(
+  id: string,
+  evaluation?: BatteryCompatibilityEvaluation,
+): SpecRow[] {
   const battery = batteries.find((item) => item.id === id);
   if (!battery) return [];
+  const display = evaluation
+    ? getBatteryDisplayValues(evaluation)
+    : {
+      nominalVoltage: `${battery.voltage.toFixed(1)} V`,
+      capacityAh: `${battery.capacityAh} Ah`,
+      capacityMah: `${Number((battery.capacityAh * 1000).toFixed(3))} mAh`,
+      totalEnergy: 'Unavailable',
+      usableEnergy: 'Unavailable',
+      individualMass: `${battery.weightKg.toFixed(3)} kg`,
+      batteryMassContribution: `${battery.weightKg.toFixed(3)} kg`,
+      specificEnergy: 'Unavailable',
+      continuousCurrentRating: `${battery.maxContinuousCurrent} A`,
+      batteryMassShare: 'Unavailable',
+    };
   return [
-    { label: 'Mass', value: `${battery.weightKg.toFixed(2)} kg` },
-    { label: 'Voltage', value: `${battery.voltage.toFixed(1)} V` },
-    { label: 'Capacity', value: `${battery.capacityAh} Ah` },
-    { label: 'Max continuous current', value: `${battery.maxContinuousCurrent} A` },
+    { label: 'Nominal voltage', value: display.nominalVoltage },
+    { label: 'Capacity', value: display.capacityAh },
+    { label: 'Capacity (mAh)', value: display.capacityMah },
+    { label: 'Total energy', value: display.totalEnergy },
+    { label: 'Usable energy', value: display.usableEnergy },
+    { label: 'Individual mass', value: display.individualMass },
+    { label: 'Specific energy', value: display.specificEnergy },
+    { label: 'Catalogue continuous current rating', value: display.continuousCurrentRating },
+    { label: 'Battery mass contribution', value: display.batteryMassContribution },
+    { label: 'Battery mass share', value: display.batteryMassShare },
+    ...(evaluation ? [
+      { label: 'Compatibility', value: evaluation.label },
+      { label: 'Compatibility note', value: evaluation.explanation },
+      ...(evaluation.mtowExceeded ? [{
+        label: 'Frame mass finding',
+        value: evaluation.frameMassLimitations.map((message) => message.message).join(' ')
+          || 'Maximum takeoff weight exceeded.',
+      }] : []),
+    ] : []),
   ];
 }
 
@@ -417,7 +457,8 @@ function optionFromAvailability(
   specs: SpecRow[],
   availability: ComponentAvailability,
   quantity: string,
-  compatibilityPreview?: EscCompatibilityEvaluation,
+  compatibilityPreview?: EscCompatibilityEvaluation | BatteryCompatibilityEvaluation,
+  batteryComparison?: BatteryComparison,
 ): CatalogueOption {
   return {
     id,
@@ -430,6 +471,7 @@ function optionFromAvailability(
     missing: availability.missing,
     reason: availability.reason,
     ...(compatibilityPreview ? { compatibilityPreview } : {}),
+    ...(batteryComparison ? { batteryComparison } : {}),
   };
 }
 
@@ -626,18 +668,26 @@ function buildPropulsionCategory(
   };
 }
 
-function buildBatteryCategory(context: DependencyContext): CatalogueCategory {
+function buildBatteryCategory(
+  context: DependencyContext,
+  configuration: Readonly<DroneConfiguration>,
+): CatalogueCategory {
   const list = filterBatteriesForFrame(
     context.frame?.id,
     orderBatteriesForCatalog(batteries),
   );
-  const options = list.map((battery) => optionFromAvailability(
-    battery.id,
-    battery.name,
-    specsForBattery(battery.id),
-    getOptionAvailability('battery', battery.id, context),
-    '1 pack',
-  ));
+  const options = list.map((battery) => {
+    const evaluation = evaluateBatteryCompatibility(configuration, battery);
+    return optionFromAvailability(
+      battery.id,
+      battery.name,
+      specsForBattery(battery.id, evaluation),
+      getOptionAvailability('battery', battery.id, context),
+      '1 pack',
+      evaluation,
+      evaluation.comparison,
+    );
+  });
   const fallback = getCategoryAvailability('battery', context);
   return {
     id: 'battery',
@@ -749,7 +799,7 @@ export function buildWorkshopCatalogue(
     buildPropulsionCategory('motor', context, configuration),
     buildPropulsionCategory('propeller', context, configuration),
     buildPropulsionCategory('esc', context, configuration),
-    buildBatteryCategory(context),
+    buildBatteryCategory(context, configuration),
   ];
   const profile = getMissionProfile(context.mission);
   if (context.mission) {
@@ -908,7 +958,7 @@ export function renderContextualCatalogue(
         compatibilityBadge.setAttribute('role', 'status');
         compatibilityBadge.setAttribute(
           'aria-label',
-          `ESC compatibility: ${preview.label} (educational catalogue model)`,
+          `${preview.kind === 'battery' ? 'Battery' : 'ESC'} compatibility: ${preview.label} (educational catalogue model)`,
         );
         compatibilityBadge.title = preview.explanation;
         const icon = document.createElement('span');
@@ -922,6 +972,31 @@ export function renderContextualCatalogue(
         card.append(compatibilityBadge);
       }
       if (option.specs.length > 0) card.append(specs);
+      const comparison = option.batteryComparison
+        ?? (option.compatibilityPreview?.kind === 'battery'
+          ? option.compatibilityPreview.comparison
+          : undefined);
+      if (comparison && comparison.deltas.length > 0) {
+        const section = document.createElement('div');
+        section.className = 'catalogue-battery-comparison';
+        const heading = document.createElement('h4');
+        heading.textContent = 'Compared to installed battery';
+        section.append(heading);
+        for (const delta of comparison.deltas) {
+          const row = document.createElement('div');
+          row.className = `catalogue-battery-delta is-${delta.tone}`;
+          row.dataset.delta = delta.key;
+          row.dataset.tone = delta.tone;
+          const deltaLabel = document.createElement('span');
+          deltaLabel.textContent = delta.label;
+          const deltaValue = document.createElement('span');
+          deltaValue.className = 'catalogue-battery-delta-value';
+          deltaValue.textContent = delta.formatted;
+          row.append(deltaLabel, deltaValue);
+          section.append(row);
+        }
+        card.append(section);
+      }
       if (option.reason) {
         const reason = document.createElement('p');
         reason.className = 'catalogue-note';

@@ -5,6 +5,12 @@ import {
   type MassBreakdownItem,
   type MassBreakdownOptions,
 } from '../configurator/massBreakdown';
+import {
+  evaluateBatteryCompatibility,
+  getBatteryDisplayValues,
+  type BatteryCompatibilityEvaluation,
+} from '../configurator/batteryCompatibility';
+import { BATTERY_RESERVE_RATIO } from '../configurator/calculator';
 import type { DroneConfiguration } from '../configurator/types';
 
 export type MassBreakdownRowStatus =
@@ -34,10 +40,21 @@ export interface MassBreakdownDisplayTotal {
   readonly missing: readonly string[];
 }
 
+export interface MassBreakdownBatteryInfo {
+  readonly batteryId: string;
+  readonly batteryName: string;
+  readonly batteryEnergyWh?: number;
+  readonly usableBatteryEnergyWh?: number;
+  readonly batteryMassContributionKg?: number;
+  readonly batteryMassSharePercent?: number;
+  readonly rows: readonly MassBreakdownDisplayRow[];
+}
+
 export interface MassBreakdownViewModel {
   readonly title: 'Mass breakdown';
   readonly rows: readonly MassBreakdownDisplayRow[];
   readonly total: MassBreakdownDisplayTotal;
+  readonly batteryInfo?: MassBreakdownBatteryInfo;
   readonly hasSelection: boolean;
   readonly breakdown: MassBreakdown;
 }
@@ -108,6 +125,86 @@ function itemRows(
   }));
 }
 
+function buildBatteryInfo(
+  configuration: Readonly<DroneConfiguration>,
+  options?: MassBreakdownOptions,
+): MassBreakdownBatteryInfo | undefined {
+  const battery = configuration.battery;
+  if (!battery) return undefined;
+  const evaluation: BatteryCompatibilityEvaluation = evaluateBatteryCompatibility(
+    configuration,
+    battery,
+    options,
+  );
+  const display = getBatteryDisplayValues(evaluation);
+  const reservePercent = (BATTERY_RESERVE_RATIO * 100).toFixed(0);
+  const makeRow = (
+    id: string,
+    label: string,
+    valueText: string,
+    available: boolean,
+    title: string,
+  ): MassBreakdownDisplayRow => ({
+    id,
+    label,
+    valueText,
+    estimated: false,
+    status: available ? 'complete' : 'unavailable',
+    kind: 'item',
+    title,
+    missing: available ? [] : [label],
+  });
+  const rows: MassBreakdownDisplayRow[] = [
+    makeRow(
+      'battery:energy',
+      'Battery energy',
+      display.totalEnergy,
+      evaluation.batteryEnergyWh !== undefined,
+      'Nominal catalogue battery energy (voltage x capacity); catalogue model value, not manufacturer-certified.',
+    ),
+    makeRow(
+      'battery:usable-energy',
+      'Usable battery energy',
+      display.usableEnergy,
+      evaluation.usableBatteryEnergyWh !== undefined,
+      `Usable energy after the existing ${reservePercent}% battery reserve.`,
+    ),
+    makeRow(
+      'battery:mass-contribution',
+      'Battery mass contribution',
+      display.batteryMassContribution,
+      evaluation.batteryMassContributionKg !== undefined,
+      'Battery catalogue mass counted once (current supported quantity: 1).',
+    ),
+    makeRow(
+      'battery:mass-share',
+      'Battery mass share',
+      display.batteryMassShare,
+      evaluation.batteryMassSharePercent !== undefined,
+      evaluation.batteryMassSharePercent === undefined
+        ? 'Unavailable because the battery mass or complete total mass subtotal is unavailable.'
+        : 'Share of complete total drone mass; unavailable when mass accounting is incomplete.',
+    ),
+  ];
+  return Object.freeze({
+    batteryId: battery.id,
+    batteryName: battery.name,
+    ...(evaluation.batteryEnergyWh !== undefined
+      ? { batteryEnergyWh: evaluation.batteryEnergyWh }
+      : {}),
+    ...(evaluation.usableBatteryEnergyWh !== undefined
+      ? { usableBatteryEnergyWh: evaluation.usableBatteryEnergyWh }
+      : {}),
+    ...(evaluation.batteryMassContributionKg !== undefined
+      ? { batteryMassContributionKg: evaluation.batteryMassContributionKg }
+      : {}),
+    ...(evaluation.batteryMassSharePercent !== undefined
+      ? { batteryMassSharePercent: evaluation.batteryMassSharePercent }
+      : {}),
+    rows: Object.freeze(rows),
+  });
+}
+
 /**
  * Pure display model for the compact expandable mass breakdown. Unknown mass
  * is rendered as "Unavailable" (never fabricated zero); estimate values carry
@@ -152,6 +249,7 @@ export function buildMassBreakdownViewModel(
   if (!total.complete && total.missing.length > 0) {
     totalTitleParts.push(`Incomplete or unavailable: ${total.missing.join('; ')}`);
   }
+  const batteryInfo = buildBatteryInfo(configuration, options);
   return Object.freeze({
     title: 'Mass breakdown',
     rows: Object.freeze(rows),
@@ -163,6 +261,7 @@ export function buildMassBreakdownViewModel(
       title: totalTitleParts.join(' '),
       missing: total.missing,
     }),
+    ...(batteryInfo ? { batteryInfo } : {}),
     hasSelection: selectedCategories.length > 0,
     breakdown,
   });
@@ -220,5 +319,14 @@ export function renderMassBreakdownContent(
     title: view.total.title,
     missing: view.total.missing,
   }, 'mass-breakdown-total'));
+  if (view.batteryInfo) {
+    const heading = document.createElement('div');
+    heading.className = 'mass-breakdown-subheading';
+    heading.textContent = `Battery: ${view.batteryInfo.batteryName}`;
+    fragment.append(heading);
+    for (const row of view.batteryInfo.rows) {
+      fragment.append(createRowElement(row, 'mass-breakdown-battery-row'));
+    }
+  }
   host.replaceChildren(fragment);
 }
