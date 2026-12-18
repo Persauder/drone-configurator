@@ -96,22 +96,24 @@ function specsForFrame(id: string): SpecRow[] {
     select: (profile: (typeof profiles)[number]) => T,
     format: (value: T) => string,
   ): string => [...new Set(profiles.map(select))].map(format).join(' / ');
+  const provisional = profiles.some((profile) => profile.estimated === true)
+    ? ' (provisional)' : '';
   return [
     {
       label: 'Mass',
-      value: `${joinDistinct((profile) => profile.frameMassKg, (value) => value.toFixed(2))} kg`,
+      value: `${joinDistinct((profile) => profile.frameMassKg, (value) => value.toFixed(2))} kg${provisional}`,
     },
     {
       label: 'Max payload',
-      value: `${joinDistinct((profile) => profile.maxPayloadKg, String)} kg`,
+      value: `${joinDistinct((profile) => profile.maxPayloadKg, String)} kg${provisional}`,
     },
     {
       label: 'Max takeoff weight',
-      value: `${joinDistinct((profile) => profile.maxTakeoffWeightKg, String)} kg`,
+      value: `${joinDistinct((profile) => profile.maxTakeoffWeightKg, String)} kg${provisional}`,
     },
     {
       label: 'Max propeller',
-      value: `${joinDistinct((profile) => profile.maxPropellerDiameterInch, String)}"`,
+      value: `${joinDistinct((profile) => profile.maxPropellerDiameterInch, String)}"${provisional}`,
     },
     { label: 'Rotor layouts', value: profiles.map((profile) => profile.armCount).join(' / ') },
   ];

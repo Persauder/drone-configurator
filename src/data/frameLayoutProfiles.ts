@@ -4,6 +4,7 @@ import type {
   FrameLayoutProfileOverride,
 } from '../configurator/frameLayoutProfiles';
 import { frames } from './frames';
+import { activeVegaFrameMassTotals } from './frameMassProfiles';
 
 const DEFAULT_SPECIFICATION_SOURCE = 'frame catalog (shared frame defaults)';
 
@@ -31,19 +32,47 @@ export const frameCatalogDefaults: ReadonlyMap<string, FrameBaseSpecification> =
   ]),
 );
 
+const vegaFrame = frames.find((frame) => frame.id === 'frame-aster-680');
+if (!vegaFrame) {
+  throw new Error('VEGA frame catalogue record is missing.');
+}
+
+// No independently verified VEGA layout limits exist yet. The legacy frame
+// limits are retained as explicit provisional defaults; only the modular
+// structural mass estimates differ between Quad and Hexa.
+const VEGA_PROVISIONAL_LIMITS = Object.freeze({
+  maxPayloadKg: vegaFrame.maxPayloadKg,
+  maxTakeoffWeightKg: vegaFrame.maxTakeoffWeightKg,
+  maxPropellerDiameterInch: vegaFrame.maxPropellerDiameterInch,
+});
+
 /**
  * Explicit per-layout overrides keyed by `${frameId}:${armCount}`.
  *
- * Initially empty: VEGA Quad and Hexa (and the other supported layouts) inherit
- * the shared catalogue defaults. A future layout-specific specification can be
- * added here without touching calculation or validation formulas. No wheelbase
- * is defined because no measured wheelbase is currently available in the
- * project data (the numeric part of a frame name is not a measurement).
+ * VEGA Quad and Hexa use independent provisional modular structural mass
+ * profiles from `frameMassProfiles.ts` (Hexa includes its additional physical
+ * arms/motor mounts and larger shell). Independent justified structural limits
+ * are not yet available, so the legacy payload/MTOW/propeller limits are
+ * retained as explicit provisional defaults for both layouts. No wheelbase is
+ * defined because no measured wheelbase is available (the numeric part of a
+ * frame name is not a measurement). Legacy Aster frames inherit the shared
+ * catalogue defaults without overrides.
  */
 export const FRAME_LAYOUT_OVERRIDES: Readonly<
   Record<string, FrameLayoutProfileOverride>
 > = {
-  // Example key: 'frame-aster-680:6': { frameMassKg: 1.25 },
+  'frame-aster-680:4': {
+    frameMassKg: activeVegaFrameMassTotals.quadMassKg,
+    ...VEGA_PROVISIONAL_LIMITS,
+    specificationSource: 'VEGA Quad provisional modular structural mass and legacy provisional limits (Phase 2.3.2; not verified physical specification)',
+    estimated: true,
+  },
+  'frame-aster-680:6': {
+    frameMassKg: activeVegaFrameMassTotals.hexaMassKg,
+    ...VEGA_PROVISIONAL_LIMITS,
+    specificationSource: 'VEGA Hexa provisional modular structural mass and legacy provisional limits (Phase 2.3.2; not verified physical specification)',
+    estimated: true,
+  },
 };
 
 function buildLayoutProfile(

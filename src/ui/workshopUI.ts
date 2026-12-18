@@ -16,6 +16,7 @@ import {
 } from './contextualCatalogue';
 import { VEGA_FRONT_CAMERA_TILT } from '../three/vegaInternalModels';
 import { createPayloadControl, type PayloadControl } from './payloadControl';
+import { renderMassBreakdownContent } from './massBreakdownView';
 
 export interface WorkshopUIState {
   configuration: Readonly<DroneConfiguration>;
@@ -100,6 +101,10 @@ export function createWorkshopUI(
         <div id="workshop-mtow-row" hidden><dt>Mass / MTOW</dt><dd id="workshop-mtow"></dd></div>
         <div><dt>Flight time</dt><dd id="workshop-flight-time">--</dd></div>
       </dl>
+      <details id="workshop-mass-breakdown" class="workshop-mass-breakdown">
+        <summary>Mass breakdown</summary>
+        <div id="workshop-mass-breakdown-content" class="workshop-mass-breakdown-content"></div>
+      </details>
       <div class="workshop-progress-track" role="progressbar" aria-label="Build progress" aria-valuemin="0" aria-valuemax="6" aria-valuenow="0">
         <span id="workshop-progress-fill"></span>
       </div>
@@ -151,6 +156,7 @@ export function createWorkshopUI(
   const mtow = root.querySelector<HTMLElement>('#workshop-mtow')!;
   const flightTime = root.querySelector<HTMLElement>('#workshop-flight-time')!;
   const payloadHost = root.querySelector<HTMLElement>('#workshop-payload-control')!;
+  const massBreakdownHost = root.querySelector<HTMLElement>('#workshop-mass-breakdown-content')!;
   const statusLine = root.querySelector<HTMLElement>('#workshop-status-line')!;
   const catalogueButton = root.querySelector<HTMLButtonElement>('[data-workshop="catalogue"]')!;
   const rgbPreviewButton = root.querySelector<HTMLButtonElement>('#workshop-rgb-preview-toggle')!;
@@ -217,6 +223,7 @@ export function createWorkshopUI(
         ? `Includes simulated estimates: ${massAccounting.estimated.join(', ')}`
         : '')
       : `Mass accounting incomplete - missing: ${massAccounting.missing.join(', ')}`;
+    renderMassBreakdownContent(massBreakdownHost, configuration);
     flightTime.textContent = summary.estimatedFlightTimeMinutes !== undefined
       ? `${summary.estimatedFlightTimeMinutes.toFixed(1)} min`
       : '--';

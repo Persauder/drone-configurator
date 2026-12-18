@@ -4,6 +4,7 @@ import {
   type FrameLayoutProfileOptions,
 } from './frameLayoutProfiles';
 import { resolvePropulsionProfile } from './propulsionArchitecture';
+import { resolveFrameStructuralMassBreakdown } from './frameMass';
 import type { DroneConfiguration, ESC } from './types';
 
 export interface MassAccountingStatus {
@@ -31,6 +32,9 @@ export function getMassAccountingStatus(
   const estimated: string[] = [];
   const propulsionProfile = resolvePropulsionProfile(configuration, options);
   const frameSpecification = resolveFrameSpecificationForConfiguration(configuration, options);
+  const frameMassBreakdown = configuration.frame
+    ? resolveFrameStructuralMassBreakdown(configuration, options)
+    : undefined;
   const check = (
     label: string,
     value: number | undefined,
@@ -42,7 +46,20 @@ export function getMassAccountingStatus(
       estimated.push(label);
     }
   };
-  if (configuration.frame) check('Frame', frameSpecification?.frameMassKg);
+  if (configuration.frame) {
+    if (frameMassBreakdown) {
+      if (frameMassBreakdown.complete) {
+        check('Frame structure', frameMassBreakdown.totalMassKg, frameMassBreakdown.estimated);
+      } else if (frameMassBreakdown.knownSubtotalKg !== undefined) {
+        if (frameMassBreakdown.estimated) estimated.push('Frame structure (shared subtotal)');
+        missing.push('Frame structure layout');
+      } else {
+        missing.push('Frame structure');
+      }
+    } else {
+      check('Frame structure', frameSpecification?.frameMassKg);
+    }
+  }
   if (configuration.motor) check('Motor', configuration.motor.weightKg);
   if (configuration.propeller) check('Propeller', configuration.propeller.weightKg, configuration.propeller.estimated === true);
   if (configuration.esc) check('ESC', configuration.esc.weightKg);
@@ -123,6 +140,9 @@ export function calculateTotalMass(
   const propulsionProfile = resolvePropulsionProfile(configuration, options);
   if (!propulsionProfile.validatedPerformanceDataAvailable) return undefined;
   const frameSpecification = resolveFrameSpecificationForConfiguration(configuration, options);
+  const frameMassBreakdown = configuration.frame
+    ? resolveFrameStructuralMassBreakdown(configuration, options)
+    : undefined;
   const armCount = propulsionProfile.armCount ?? 0;
   const propellerCount = propulsionProfile.propellerCount ?? 0;
 
@@ -131,8 +151,11 @@ export function calculateTotalMass(
     0,
   );
   const propellerGuard = resolvePropellerGuard(configuration.propeller?.guardId);
+  const frameMassKg = configuration.frame
+    ? (frameMassBreakdown?.knownSubtotalKg ?? frameSpecification?.frameMassKg)
+    : 0;
 
-  const totalMass = validNonNegative(frameSpecification?.frameMassKg)
+  const totalMass = validNonNegative(frameMassKg)
     + validNonNegative(configuration.motor?.weightKg) * armCount
     + validNonNegative(configuration.propeller?.weightKg) * propellerCount
     + validNonNegative(propellerGuard?.weightKg) * propellerCount

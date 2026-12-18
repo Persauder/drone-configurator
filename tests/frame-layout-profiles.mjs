@@ -46,12 +46,12 @@ const aster450 = byId(api.frames, 'frame-aster-450');
 const aster960 = byId(api.frames, 'frame-aster-960');
 
 const expectedProfiles = [
-  { frameId: 'frame-aster-450', armCount: 4, frameMassKg: 0.45, maxPayloadKg: 1, maxTakeoffWeightKg: 3.2, maxPropellerDiameterInch: 12 },
-  { frameId: 'frame-aster-680', armCount: 4, frameMassKg: 1.2, maxPayloadKg: 3, maxTakeoffWeightKg: 7.5, maxPropellerDiameterInch: 30 },
-  { frameId: 'frame-aster-680', armCount: 6, frameMassKg: 1.2, maxPayloadKg: 3, maxTakeoffWeightKg: 7.5, maxPropellerDiameterInch: 30 },
-  { frameId: 'frame-aster-960', armCount: 4, frameMassKg: 2.8, maxPayloadKg: 8, maxTakeoffWeightKg: 18, maxPropellerDiameterInch: 24 },
-  { frameId: 'frame-aster-960', armCount: 6, frameMassKg: 2.8, maxPayloadKg: 8, maxTakeoffWeightKg: 18, maxPropellerDiameterInch: 24 },
-  { frameId: 'frame-aster-960', armCount: 8, frameMassKg: 2.8, maxPayloadKg: 8, maxTakeoffWeightKg: 18, maxPropellerDiameterInch: 24 },
+  { frameId: 'frame-aster-450', armCount: 4, frameMassKg: 0.45, maxPayloadKg: 1, maxTakeoffWeightKg: 3.2, maxPropellerDiameterInch: 12, estimated: false },
+  { frameId: 'frame-aster-680', armCount: 4, frameMassKg: 1.2, maxPayloadKg: 3, maxTakeoffWeightKg: 7.5, maxPropellerDiameterInch: 30, estimated: true },
+  { frameId: 'frame-aster-680', armCount: 6, frameMassKg: 1.51, maxPayloadKg: 3, maxTakeoffWeightKg: 7.5, maxPropellerDiameterInch: 30, estimated: true },
+  { frameId: 'frame-aster-960', armCount: 4, frameMassKg: 2.8, maxPayloadKg: 8, maxTakeoffWeightKg: 18, maxPropellerDiameterInch: 24, estimated: false },
+  { frameId: 'frame-aster-960', armCount: 6, frameMassKg: 2.8, maxPayloadKg: 8, maxTakeoffWeightKg: 18, maxPropellerDiameterInch: 24, estimated: false },
+  { frameId: 'frame-aster-960', armCount: 8, frameMassKg: 2.8, maxPayloadKg: 8, maxTakeoffWeightKg: 18, maxPropellerDiameterInch: 24, estimated: false },
 ];
 
 function makeCompleteVega(arms) {
@@ -90,7 +90,7 @@ function syntheticProfiles(hexa) {
   ];
 }
 
-test('supported frame layout profile matrix inherits catalogue values without fictional wheelbases', () => {
+test('supported frame layout profiles inherit legacy defaults, apply VEGA provisional overrides and never fabricate wheelbases', () => {
   assert.equal(api.frames.filter((frame) => frame.name === 'VEGA').length, 1);
   assert.equal(vegaFrame.id, 'frame-aster-680');
   assert.equal(api.frameLayoutProfiles.length, expectedProfiles.length);
@@ -105,7 +105,7 @@ test('supported frame layout profile matrix inherits catalogue values without fi
     assert.equal(profile.maxPropellerDiameterInch, expected.maxPropellerDiameterInch);
     assert.equal(typeof profile.specificationSource, 'string');
     assert.ok(profile.specificationSource.length > 0);
-    assert.equal(profile.estimated, false);
+    assert.equal(profile.estimated, expected.estimated);
     assert.equal(profile.wheelbaseMm, undefined);
     assert.equal(Object.hasOwn(profile, 'wheelbaseMm'), false,
       'no wheelbase is fabricated from a frame name or model number');
@@ -126,14 +126,27 @@ test('supported frame layout profile matrix inherits catalogue values without fi
       frame.allowedRotorCounts,
       `${frame.id}: layout profiles follow catalogue arm counts`,
     );
-    assert.equal(profiles.every((profile) => profile.frameMassKg === frame.weightKg
-      && profile.maxPayloadKg === frame.maxPayloadKg
-      && profile.maxTakeoffWeightKg === frame.maxTakeoffWeightKg
-      && profile.maxPropellerDiameterInch === frame.maxPropellerDiameterInch), true);
+    if (frame.id === 'frame-aster-680') {
+      assert.equal(profiles[0].frameMassKg, 1.2,
+        'VEGA Quad remains anchored to the legacy 1.2 kg total as a provisional estimate');
+      assert.equal(profiles[1].frameMassKg, 1.51,
+        'VEGA Hexa uses its independent provisional structural mass profile');
+      assert.equal(profiles.every((profile) => profile.estimated), true);
+      assert.equal(profiles.every((profile) => profile.maxPayloadKg === frame.maxPayloadKg
+        && profile.maxTakeoffWeightKg === frame.maxTakeoffWeightKg
+        && profile.maxPropellerDiameterInch === frame.maxPropellerDiameterInch), true,
+      'legacy VEGA limits remain explicit provisional defaults for both layouts');
+    } else {
+      assert.equal(profiles.every((profile) => profile.frameMassKg === frame.weightKg
+        && profile.maxPayloadKg === frame.maxPayloadKg
+        && profile.maxTakeoffWeightKg === frame.maxTakeoffWeightKg
+        && profile.maxPropellerDiameterInch === frame.maxPropellerDiameterInch), true);
+      assert.equal(profiles.every((profile) => profile.estimated === false), true);
+    }
   }
 
-  assert.equal(Object.keys(api.FRAME_LAYOUT_OVERRIDES).length, 0,
-    'production layouts initially inherit shared frame defaults with no overrides');
+  assert.deepEqual(Object.keys(api.FRAME_LAYOUT_OVERRIDES).sort(),
+    ['frame-aster-680:4', 'frame-aster-680:6']);
   assert.equal(api.frameCatalogDefaults.size, api.frames.length);
 });
 
@@ -184,7 +197,10 @@ test('VEGA Core has no assumed layout or fabricated quantities and remains incom
   const specification = api.resolveFrameSpecificationForConfiguration(config);
   assert.ok(specification);
   assert.equal(specification.armCount, undefined);
-  assert.equal(specification.frameMassKg, 1.2);
+  assert.equal(specification.frameMassKg, 0.5,
+    'Core exposes only the shared provisional structural subtotal');
+  assert.equal(specification.estimated, true);
+  assert.match(specification.specificationSource, /shared structural subtotal/i);
   assert.equal(specification.maxPayloadKg, 3);
   assert.equal(specification.maxTakeoffWeightKg, 7.5);
   assert.equal(specification.maxPropellerDiameterInch, 30);
@@ -234,11 +250,11 @@ test('synthetic Quad and Hexa profiles are independent and do not mutate product
   assert.equal(resolvedHexaV2.frameMassKg, 2.4);
   assert.equal(resolvedHexaV1.maxPayloadKg, 4);
   assert.equal(resolvedHexaV2.maxPayloadKg, 5);
-  assert.equal(api.resolveFrameLayoutProfileForConfiguration(hexaConfig).frameMassKg, 1.2);
+  assert.equal(api.resolveFrameLayoutProfileForConfiguration(hexaConfig).frameMassKg, 1.51);
 
-  // Production baseline: Quad 5.553 kg, Hexa 7.133 kg.
+  // Production baseline: Quad 5.553 kg, Hexa 7.443 kg (1.51 kg structural).
   assert.ok(Math.abs(api.calculateTotalMass(quadConfig) - 5.553) < 1e-9);
-  assert.ok(Math.abs(api.calculateTotalMass(hexaConfig) - 7.133) < 1e-9);
+  assert.ok(Math.abs(api.calculateTotalMass(hexaConfig) - 7.443) < 1e-9);
 
   // Changing synthetic Hexa frame mass changes Hexa mass only.
   const quadMassV1 = api.calculateTotalMass(quadConfig, optionsV1);
@@ -304,7 +320,7 @@ test('synthetic Quad and Hexa profiles are independent and do not mutate product
     catalogProfiles: api.catalogFrameLayoutProfiles,
   }), productionSnapshot);
   assert.ok(Math.abs(api.calculateTotalMass(quadConfig) - 5.553) < 1e-9);
-  assert.ok(Math.abs(api.calculateTotalMass(hexaConfig) - 7.133) < 1e-9);
+  assert.ok(Math.abs(api.calculateTotalMass(hexaConfig) - 7.443) < 1e-9);
   assert.equal(api.frameLayoutProfiles.find((profile) => profile.frameId === 'frame-aster-680'
     && profile.armCount === 6).maxPayloadKg, 3);
 });

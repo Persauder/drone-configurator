@@ -4,6 +4,8 @@ import {
   frameLayoutProfiles,
 } from '../data/frameLayoutProfiles';
 import type { Frame } from './types';
+import type { FrameStructuralMassProfile } from './frameMass';
+import { activeSharedFrameMassSubtotalKg } from '../data/frameMassProfiles';
 
 export { frameLayoutProfiles };
 
@@ -63,6 +65,12 @@ export interface FrameLayoutProfileOptions {
    * Intended for deterministic synthetic fixtures and future profile studies.
    */
   readonly profiles?: readonly FrameLayoutProfile[];
+  /**
+   * Optional request-local structural mass profiles. When supplied, a matching
+   * profile's total mass participates in the resolved frame specification
+   * without mutating production profile data.
+   */
+  readonly structuralMassProfiles?: readonly FrameStructuralMassProfile[];
 }
 
 /** Minimal frame record required to resolve a physical layout. */
@@ -227,9 +235,12 @@ export function resolveFrameLayoutProfileForConfiguration(
 
 /**
  * Resolve the effective frame limits for validation and mass accounting.
- * With a selected layout this returns the layout profile. For a Core frame
- * (no selected layout) it returns only shared frame-identity defaults; no
- * Quad/Hexa assumption is introduced.
+ * With a selected layout this returns the layout profile (optionally reconciled
+ * with a request-local structural mass profile test fixture). For VEGA Core
+ * (no selected layout) it returns the shared structural subtotal as a known
+ * provisional subtotal with estimated=true and no Quad/Hexa assumption; the
+ * structural mass completeness check remains incomplete until a layout is
+ * selected. Legacy frames keep their catalogue/default fallback.
  */
 export function resolveFrameSpecificationForConfiguration(
   selection: FrameLayoutSelection,
@@ -238,15 +249,36 @@ export function resolveFrameSpecificationForConfiguration(
   const { frame } = selection;
   if (!frame) return undefined;
   const profile = resolveFrameLayoutProfileForConfiguration(selection, options);
-  if (profile) return profile;
-  const base = frameCatalogDefaults.get(frame.id) ?? {
-    frameId: frame.id,
-    frameMassKg: frame.weightKg ?? 0,
-    maxPayloadKg: frame.maxPayloadKg ?? 0,
-    maxTakeoffWeightKg: frame.maxTakeoffWeightKg ?? 0,
-    maxPropellerDiameterInch: frame.maxPropellerDiameterInch ?? 0,
-    specificationSource: 'configuration frame record',
-    estimated: false,
-  };
+  if (profile) {
+    const structuralOverride = options?.structuralMassProfiles?.find(
+      (candidate) => candidate.frameId === profile.frameId
+        && candidate.armCount === profile.armCount,
+    );
+    const resolvedProfile = structuralOverride
+      ? {
+        ...profile,
+        frameMassKg: structuralOverride.totalMassKg,
+        estimated: profile.estimated || structuralOverride.estimated,
+      }
+      : profile;
+    return resolvedProfile;
+  }
+  const catalogDefault = frameCatalogDefaults.get(frame.id);
+  const base = catalogDefault
+    ? { ...catalogDefault }
+    : {
+      frameId: frame.id,
+      frameMassKg: frame.weightKg ?? 0,
+      maxPayloadKg: frame.maxPayloadKg ?? 0,
+      maxTakeoffWeightKg: frame.maxTakeoffWeightKg ?? 0,
+      maxPropellerDiameterInch: frame.maxPropellerDiameterInch ?? 0,
+      specificationSource: 'configuration frame record',
+      estimated: false,
+    };
+  if (catalogDefault && frame.id === 'frame-aster-680') {
+    base.frameMassKg = activeSharedFrameMassSubtotalKg;
+    base.specificationSource = 'VEGA shared structural subtotal (provisional modular estimates; layout-specific structure incomplete)';
+    base.estimated = true;
+  }
   return applyFrameRecordOverrides(base, frame);
 }

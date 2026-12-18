@@ -688,12 +688,13 @@ function buildVegaMatrixCsv() {
   };
 }
 
-test('complete 324-row VEGA matrix matches the Phase 2.2 baseline and Aster results remain unchanged', () => {
+test('complete 324-row VEGA matrix matches the Phase 2.3.2 provisional baseline and Aster results remain unchanged', () => {
   const { rows, csv } = buildVegaMatrixCsv();
   assert.equal(rows.length, 324);
   assert.equal(createHash('sha256').update(csv).digest('hex'),
-    '7f7843fc2199f94a7a0247adb4913082cbabd92468e1bc9af03d1ca199bcd619');
-  assert.equal(rows.filter((row) => row.empty_tank_validation_status === 'valid').length, 91);
+    '7e2955ddc74bd7e7ab2d6f2927193627daf8a14266dcbf88daa394f1188f2d3b');
+  assert.equal(rows.filter((row) => row.empty_tank_validation_status === 'valid').length, 83,
+    'VEGA Hexa provisional structural mass moves eight borderline empty-tank rows to MTOW-invalid');
   assert.equal(rows.filter((row) => row.full_tank_validation_status === 'invalid').length, 324);
 
   // Aster 450 calculation baseline remains unchanged: frame 0.45 + 4*0.075

@@ -902,6 +902,40 @@ select:focus, input:focus { border-color: #397de3; box-shadow: 0 0 0 3px rgba(57
 .workshop-info-list > div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .workshop-info-list dt { color: #7f94ad; font-size: 10px; }
 .workshop-info-list dd { margin: 0; color: #e4edf9; font-size: 11px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.workshop-mass-breakdown {
+  margin-top: 10px;
+  border: 1px solid rgba(95, 122, 150, 0.26);
+  border-radius: 8px;
+  background: rgba(13, 24, 37, 0.48);
+  color: #a8bbd1;
+  font-size: 10px;
+}
+.workshop-mass-breakdown > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  color: #b9cce0;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.workshop-mass-breakdown > summary::-webkit-details-marker { display: none; }
+.workshop-mass-breakdown > summary::before { content: '+'; color: #7fb4e6; font-weight: 800; }
+.workshop-mass-breakdown[open] > summary::before { content: '-'; }
+.workshop-mass-breakdown > summary:focus-visible { outline: 1px solid #5fb8e8; outline-offset: 2px; border-radius: 7px; }
+.workshop-mass-breakdown-content { display: grid; gap: 4px; padding: 0 9px 8px; }
+.mass-breakdown-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; line-height: 1.35; }
+.mass-breakdown-row.is-item { padding-left: 11px; color: #91a5bd; font-size: 9.5px; }
+.mass-breakdown-label { min-width: 0; }
+.mass-breakdown-value { flex: 0 0 auto; color: #e4edf9; font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mass-breakdown-row.is-estimated .mass-breakdown-value { color: #f1d594; }
+.mass-breakdown-row.is-unavailable .mass-breakdown-value { color: #8fa2b8; font-style: italic; font-weight: 600; }
+.mass-breakdown-row.mass-breakdown-total { margin-top: 3px; padding-top: 6px; border-top: 1px solid rgba(95, 122, 150, 0.26); }
+.mass-breakdown-row.mass-breakdown-total .mass-breakdown-label { color: #d7e6f7; font-weight: 750; }
+.mass-breakdown-empty { margin: 0; color: #7f94ad; font-size: 9.5px; }
 .workshop-progress-track { height: 4px; margin: 12px 0 13px; overflow: hidden; border-radius: 999px; background: #223347; }
 .workshop-progress-track span { display: block; width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #438fff, #67c5df); transition: width 180ms ease; }
 .workshop-payload-control { margin-top: 10px; }

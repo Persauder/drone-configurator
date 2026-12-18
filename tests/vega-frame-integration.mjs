@@ -530,11 +530,14 @@ test('VEGA rotor count drives motor, propeller and individual ESC quantities and
   assert.equal(calculateEscQuantity(individualEsc, undefined), 0);
 
   const perRotorMass = motor.weightKg + propeller.weightKg + individualEsc.weightKg;
-  assert.ok(Math.abs(calculateTotalMass(hexa) - calculateTotalMass(quad) - 2 * perRotorMass) < 1e-12,
-    'Hexa adds two motor + propeller + individual ESC masses');
+  const vegaStructuralMassDifference = 1.51 - 1.2;
+  assert.ok(Math.abs(calculateTotalMass(hexa) - calculateTotalMass(quad)
+    - (2 * perRotorMass + vegaStructuralMassDifference)) < 1e-12,
+    'Hexa adds structural mass plus two motor + propeller + individual ESC masses');
   const perRotorCentralMass = motor.weightKg + propeller.weightKg;
-  assert.ok(Math.abs(calculateTotalMass(hexaCentral) - calculateTotalMass(quadCentral) - 2 * perRotorCentralMass) < 1e-12,
-    '4-in-1 mass is single-instance, while motors and propellers scale');
+  assert.ok(Math.abs(calculateTotalMass(hexaCentral) - calculateTotalMass(quadCentral)
+    - (2 * perRotorCentralMass + vegaStructuralMassDifference)) < 1e-12,
+    '4-in-1 mass is single-instance, structural mass follows the Hexa profile, while motors and propellers scale');
   assert.ok(Math.abs(
     calculateTotalMass(quadCentral) - calculateTotalMass({ ...quadCentral, electronics: [] })
     - requiredElectronics.reduce((total, item) => total + item.weightKg, 0),
