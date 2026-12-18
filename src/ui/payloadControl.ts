@@ -5,6 +5,14 @@ import {
   parsePayloadInput,
   type PayloadControlModel,
 } from '../configurator/payloadMode';
+import {
+  calculatePayloadAccounting,
+  type PayloadAccounting,
+} from '../configurator/payloadAccounting';
+import {
+  buildPayloadAccountingDisplay,
+  type PayloadAccountingDisplay,
+} from './payloadAccountingView';
 import type { PayloadLoadBand } from '../configurator/agriculturalModules';
 
 export interface PayloadControlHandlers {
@@ -24,29 +32,6 @@ const BAND_COLORS: Readonly<Record<PayloadLoadBand, string>> = {
   red: '#e2574c',
   none: '#63788d',
 };
-
-function formatPercent(value: number | undefined): string {
-  if (value === undefined || !Number.isFinite(value)) return '—';
-  const rounded = Math.round(value * 10) / 10;
-  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}%`;
-}
-
-function formatKg(value: number | undefined): string {
-  if (value === undefined || !Number.isFinite(value)) return '—';
-  const rounded = Math.round(value * 1000) / 1000;
-  return `${rounded} kg`;
-}
-
-function formatRemaining(model: PayloadControlModel): string {
-  if (model.remainingKg === undefined) return 'Remaining: —';
-  if (model.remainingKg < -1e-9) {
-    const over = model.frameLoadPercent !== undefined
-      ? Math.abs(model.remainingKg)
-      : 0;
-    return `Remaining: 0 kg (over ${formatKg(over)})`;
-  }
-  return `Remaining: ${formatKg(model.remainingKg)}`;
-}
 
 /**
  * Single global payload control used by all frames. In standard mode it edits
@@ -73,13 +58,32 @@ export function createPayloadControl(
         <span class="payload-bound payload-max">10 kg</span>
       </div>
       <div class="payload-meta">
-        <span id="workshop-payload-load" class="payload-load">Load: 0%</span>
-        <span id="workshop-payload-remaining" class="payload-remaining">Remaining: —</span>
+        <span id="workshop-payload-load" class="payload-load">Frame payload usage: --</span>
+        <span id="workshop-payload-remaining" class="payload-remaining">Remaining payload: --</span>
       </div>
       <div class="payload-liquid-meta" hidden>
-        <span id="workshop-payload-fill">Fill level: 0%</span>
-        <span id="workshop-payload-liquid-mass">Liquid mass: 0 kg</span>
+        <span id="workshop-payload-capacity">Tank capacity: --</span>
+        <span id="workshop-payload-fill">Tank fill: --</span>
+        <span id="workshop-payload-liquid-mass">Liquid mass: --</span>
+        <span id="workshop-payload-max-fill">Max fill by mass: --</span>
       </div>
+      <div class="payload-accounting-meta">
+        <span id="workshop-payload-available">Available payload by mass: --</span>
+        <span id="workshop-payload-frame-limit">Frame payload limit: --</span>
+        <span id="workshop-payload-mtow-margin">MTOW margin: --</span>
+        <span id="workshop-payload-limiting">Limiting factor: --</span>
+      </div>
+      <details class="payload-accounting-details">
+        <summary>Payload and MTOW usage details</summary>
+        <div class="payload-accounting-grid">
+          <span>Current payload / liquid volume</span><span id="workshop-payload-current-detail">--</span>
+          <span>Dry mass</span><span id="workshop-payload-dry-mass">--</span>
+          <span>Payload excess</span><span id="workshop-payload-excess">--</span>
+          <span>Frame payload usage</span><span id="workshop-payload-frame-usage">--</span>
+          <span>Available payload usage</span><span id="workshop-payload-available-usage">--</span>
+          <span>MTOW usage</span><span id="workshop-payload-mtow-usage">--</span>
+        </div>
+      </details>
       <p class="payload-error" role="status" hidden></p>
     </div>
   `;
@@ -93,11 +97,24 @@ export function createPayloadControl(
   const loadLabel = host.querySelector<HTMLElement>('#workshop-payload-load')!;
   const remainingLabel = host.querySelector<HTMLElement>('#workshop-payload-remaining')!;
   const liquidMeta = host.querySelector<HTMLElement>('.payload-liquid-meta')!;
+  const capacityLabel = host.querySelector<HTMLElement>('#workshop-payload-capacity')!;
   const fillLabel = host.querySelector<HTMLElement>('#workshop-payload-fill')!;
   const liquidMassLabel = host.querySelector<HTMLElement>('#workshop-payload-liquid-mass')!;
+  const maxFillLabel = host.querySelector<HTMLElement>('#workshop-payload-max-fill')!;
+  const availableLabel = host.querySelector<HTMLElement>('#workshop-payload-available')!;
+  const frameLimitLabel = host.querySelector<HTMLElement>('#workshop-payload-frame-limit')!;
+  const mtowMarginLabel = host.querySelector<HTMLElement>('#workshop-payload-mtow-margin')!;
+  const limitingLabel = host.querySelector<HTMLElement>('#workshop-payload-limiting')!;
+  const currentDetailLabel = host.querySelector<HTMLElement>('#workshop-payload-current-detail')!;
+  const dryMassLabel = host.querySelector<HTMLElement>('#workshop-payload-dry-mass')!;
+  const excessLabel = host.querySelector<HTMLElement>('#workshop-payload-excess')!;
+  const frameUsageLabel = host.querySelector<HTMLElement>('#workshop-payload-frame-usage')!;
+  const availableUsageLabel = host.querySelector<HTMLElement>('#workshop-payload-available-usage')!;
+  const mtowUsageLabel = host.querySelector<HTMLElement>('#workshop-payload-mtow-usage')!;
   const errorLabel = host.querySelector<HTMLElement>('.payload-error')!;
 
   let currentModel: PayloadControlModel | undefined;
+  let currentAccounting: PayloadAccounting | undefined;
   let localError: string | undefined;
   let disposed = false;
 
@@ -111,13 +128,18 @@ export function createPayloadControl(
     }
   };
 
-  const render = (model: PayloadControlModel): void => {
+  const render = (
+    model: PayloadControlModel,
+    accounting: PayloadAccounting,
+  ): void => {
+    const display: PayloadAccountingDisplay = buildPayloadAccountingDisplay(accounting);
     currentModel = model;
+    currentAccounting = accounting;
     wrapper.dataset.loadBand = model.loadBand;
     wrapper.dataset.mode = model.mode;
     wrapper.classList.toggle('is-liquid', model.mode === 'liquid');
     wrapper.classList.toggle('is-disabled', model.disabled);
-    wrapper.classList.toggle('is-overloaded', model.overloaded);
+    wrapper.classList.toggle('is-overloaded', model.overloaded || display.overloaded);
     wrapper.style.setProperty('--payload-fill', `${Math.max(0, Math.min(100, model.sliderPercent))}%`);
     wrapper.style.setProperty('--payload-accent', BAND_COLORS[model.loadBand]);
     label.textContent = model.label;
@@ -138,13 +160,27 @@ export function createPayloadControl(
     if (document.activeElement !== numberInput) {
       numberInput.value = formatPayloadValue(model.value);
     }
-    loadLabel.textContent = `Payload: ${formatPercent(model.frameLoadPercent)}`;
-    remainingLabel.textContent = formatRemaining(model);
+    loadLabel.textContent = `Frame payload usage: ${display.framePayloadUsage}`;
+    remainingLabel.textContent = `Remaining payload: ${display.remainingPayload}`;
+    availableLabel.textContent = `Available payload by mass: ${display.availablePayload}`;
+    frameLimitLabel.textContent = `Frame payload limit: ${display.framePayloadLimit}`;
+    mtowMarginLabel.textContent = `MTOW margin: ${display.mtowMargin}`;
+    limitingLabel.textContent = `Limiting factor: ${display.limitingFactor}`;
     liquidMeta.hidden = model.mode !== 'liquid';
     if (model.mode === 'liquid') {
-      fillLabel.textContent = `Fill level: ${formatPercent(model.fillPercent)}`;
-      liquidMassLabel.textContent = `Liquid mass: ${formatKg(model.liquidMassKg)}`;
+      capacityLabel.textContent = `Tank capacity: ${display.tankCapacity}`;
+      fillLabel.textContent = `Tank fill: ${display.currentFillPercent}`;
+      liquidMassLabel.textContent = `Liquid mass: ${display.liquidMass}`;
+      maxFillLabel.textContent = `Max fill by mass: ${display.maximumFillByMass}`;
     }
+    currentDetailLabel.textContent = display.mode === 'liquid'
+      ? `Liquid volume: ${display.liquidVolume}`
+      : `Current payload: ${display.current}`;
+    dryMassLabel.textContent = display.dryMass;
+    excessLabel.textContent = display.payloadExcess;
+    frameUsageLabel.textContent = display.framePayloadUsage;
+    availableUsageLabel.textContent = display.availablePayloadUsage;
+    mtowUsageLabel.textContent = display.mtowUsage;
     const error = localError ?? model.error;
     showError(error);
     numberInput.setAttribute('aria-invalid', String(Boolean(error)));
@@ -200,7 +236,7 @@ export function createPayloadControl(
   const onNumberBlur = (): void => {
     onNumberChange();
     localError = undefined;
-    if (currentModel) render(currentModel);
+    if (currentModel && currentAccounting) render(currentModel, currentAccounting);
   };
 
   const onNumberKeyDown = (event: KeyboardEvent): void => {
@@ -217,7 +253,7 @@ export function createPayloadControl(
     if (!Number.isFinite(parsedNumber)) return;
     const parsed = parsePayloadInput(model.mode, parsedNumber, inputOptions(model));
     if (!parsed.ok || parsed.value === undefined) {
-      render(model);
+      if (currentAccounting) render(model, currentAccounting);
       return;
     }
     localError = undefined;
@@ -234,7 +270,10 @@ export function createPayloadControl(
     update(configuration) {
       if (disposed) return;
       if (document.activeElement !== numberInput) localError = undefined;
-      render(buildPayloadControlModel(configuration));
+      render(
+        buildPayloadControlModel(configuration),
+        calculatePayloadAccounting(configuration),
+      );
     },
     destroy() {
       if (disposed) return;
