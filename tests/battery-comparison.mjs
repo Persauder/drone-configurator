@@ -429,6 +429,7 @@ test('electrical compatibility is distinct from MTOW and unrelated payload/tank 
     escId: 'esc-v70',
     batteryId: 'battery-b12-16000',
     electronics: [...required, camera],
+    payloadKg: 14,
   });
   const evaluation = api.evaluateBatteryCompatibility(mtowConfig, 'battery-b12-16000');
   assert.equal(evaluation.state, 'compatible');

@@ -257,16 +257,16 @@ test('catalogue coverage inventory has complete provenance and no invalid produc
   assert.equal(Object.values(report.specifications.sourceTypeCounts).reduce((a, b) => a + b, 0), 230);
   assert.equal(Object.values(report.specifications.displayStatusCounts).reduce((a, b) => a + b, 0), 230);
   assert.deepEqual(report.specifications.sourceTypeCounts, {
-    CATALOGUE_DEFAULT: 201,
+    CATALOGUE_DEFAULT: 198,
     MEASURED_DIGITAL_GEOMETRY: 4,
     MANUFACTURER_DOCUMENTED: 0,
-    PROJECT_ESTIMATE: 14,
+    PROJECT_ESTIMATE: 17,
     DERIVED_VALUE: 4,
     UNKNOWN: 7,
   });
   assert.deepEqual(report.specifications.displayStatusCounts, {
-    documented: 201,
-    estimated: 14,
+    documented: 198,
+    estimated: 17,
     derived: 8,
     unknown: 7,
   });
@@ -345,7 +345,14 @@ test('missing and unknown data are explicit and never fabricated', () => {
 
 test('estimated and derived specification values are classified truthfully', () => {
   const report = api.inspectCatalogueQuality();
-  assert.equal(report.estimatedValues.length, 18);
+  assert.equal(report.estimatedValues.length, 21);
+  const vegaFrameEstimates = report.estimatedValues.filter((entry) =>
+    entry.category === 'frame' && entry.componentId === 'frame-aster-680');
+  assert.equal(vegaFrameEstimates.length, 3);
+  assert.equal(vegaFrameEstimates.map((entry) => entry.field).sort().join(','),
+    'maxPayloadKg,maxTakeoffWeightKg,weightKg');
+  assert.equal(vegaFrameEstimates.every((entry) => entry.sourceType === 'PROJECT_ESTIMATE'
+    && entry.metadata.estimated === true && entry.metadata.verificationStatus === 'estimated'), true);
   const multispectralEstimates = report.estimatedValues.filter((entry) =>
     entry.category === 'electronics' && entry.componentId === 'electronics-multispectral-camera');
   assert.equal(multispectralEstimates.length, 3);
@@ -424,9 +431,9 @@ test('frame layout digital geometry metadata records Phase 2.2 measurements with
   assert.equal(byId(api.frames, 'frame-aster-450').weightKg, 0.45);
   assert.equal(byId(api.frames, 'frame-aster-450').maxPayloadKg, 1);
   assert.equal(byId(api.frames, 'frame-aster-450').maxTakeoffWeightKg, 3.2);
-  assert.equal(byId(api.frames, 'frame-aster-680').weightKg, 1.2);
-  assert.equal(byId(api.frames, 'frame-aster-680').maxPayloadKg, 3);
-  assert.equal(byId(api.frames, 'frame-aster-680').maxTakeoffWeightKg, 7.5);
+  assert.equal(byId(api.frames, 'frame-aster-680').weightKg, 1.5);
+  assert.equal(byId(api.frames, 'frame-aster-680').maxPayloadKg, 5);
+  assert.equal(byId(api.frames, 'frame-aster-680').maxTakeoffWeightKg, 12);
   assert.equal(api.frameLayoutProfiles.every((profile) => !Object.hasOwn(profile, 'wheelbaseMm')), true);
 });
 
@@ -721,10 +728,13 @@ test('complete 324-row VEGA matrix matches the Phase 2.3.2 provisional baseline 
   const { rows, csv } = buildVegaMatrixCsv();
   assert.equal(rows.length, 324);
   assert.equal(createHash('sha256').update(csv).digest('hex'),
-    '7e2955ddc74bd7e7ab2d6f2927193627daf8a14266dcbf88daa394f1188f2d3b');
-  assert.equal(rows.filter((row) => row.empty_tank_validation_status === 'valid').length, 83,
-    'VEGA Hexa provisional structural mass moves eight borderline empty-tank rows to MTOW-invalid');
-  assert.equal(rows.filter((row) => row.full_tank_validation_status === 'invalid').length, 324);
+    'd4b0ddb58b1df212582e22f489c78c3924da873a3989d16df9db893f29c2852d');
+  assert.equal(rows.filter((row) => row.empty_tank_validation_status === 'valid').length, 111,
+    'Phase 2.4.4 recalibrated limits make 111 of 324 empty-tank VEGA rows valid');
+  assert.equal(rows.filter((row) => row.empty_tank_validation_status === 'invalid').length, 213);
+  assert.equal(rows.filter((row) => row.full_tank_validation_status === 'valid').length, 12);
+  assert.equal(rows.filter((row) => row.full_tank_validation_status === 'warning').length, 54);
+  assert.equal(rows.filter((row) => row.full_tank_validation_status === 'invalid').length, 258);
 
   // Aster 450 calculation baseline remains unchanged: frame 0.45 + 4*0.075
   // motors + 4*0.015 propellers + 1*0.025 ESC + required electronics

@@ -123,9 +123,9 @@ test('scenario preparation applies request-local overrides without mutating prod
   assert.equal(hexaSpec.maxPayloadKg, 15);
   // Production profile data are unchanged.
   const productionQuad = api.frameLayoutProfiles.find((profile) => profile.frameId === 'frame-aster-680' && profile.armCount === 4);
-  assert.equal(productionQuad.frameMassKg, 1.2);
-  assert.equal(productionQuad.maxPayloadKg, 3);
-  assert.equal(productionQuad.maxTakeoffWeightKg, 7.5);
+  assert.equal(productionQuad.frameMassKg, 1.5);
+  assert.equal(productionQuad.maxPayloadKg, 5);
+  assert.equal(productionQuad.maxTakeoffWeightKg, 12);
 
   // Component overrides clone only the targeted component.
   const hexaSource = makeConfig({ rotorCount: 6, motor: byId(api.motors, 'motor-m5010'), propeller: byId(api.propellers, 'propeller-vega-v300'), esc: byId(api.escs, 'esc-v70'), battery: byId(api.batteries, 'battery-b12-16000'), agriculturalModule: byId(api.agriculturalModules, 'tank-vega-15l'), electronics: [...required, camera, multispectral] });
@@ -229,7 +229,7 @@ test('baseline matrix builder reproduces all 3,240 scenarios and production stat
   assert.equal(cases[0].key, 'Quad|motor-m3508|propeller-vega-v240|esc-v40|battery-b6-10000|tank-vega-5l|STANDARD_RGB|0%');
   assert.equal(cases[3239].key, 'Hexa|motor-m5010|propeller-vega-v300|esc-v70|battery-b12-16000|tank-vega-15l|RGB+MULTISPECTRAL|100%');
   const matrix = analysis.evaluateVegaMatrix(api, { id: 'baseline-test' });
-  assert.deepEqual(matrix.summary.states, { valid: 217, warning: 35, invalid: 2988, unknown: 0 });
+  assert.deepEqual(matrix.summary.states, { valid: 548, warning: 395, invalid: 2297, unknown: 0 });
   assert.equal(matrix.rows.length, 3240);
   assert.equal(matrix.summary.byLayout.Quad.rows, 810);
   assert.equal(matrix.summary.byLayout.Hexa.rows, 2430);
@@ -238,12 +238,13 @@ test('baseline matrix builder reproduces all 3,240 scenarios and production stat
   assert.equal(matrix.summary.byTank['tank-vega-5l'].rows, 1620);
   assert.equal(matrix.summary.byTank['tank-vega-10l'].rows, 810);
   assert.equal(matrix.summary.byTank['tank-vega-15l'].rows, 810);
-  assert.equal(matrix.summary.byTank['tank-vega-10l'].fullTankStates.invalid, 162);
-  assert.equal(matrix.summary.byFill['0%'].states.valid, 165);
-  assert.equal(matrix.summary.byFill['100%'].states.invalid, 648);
-  assert.equal(matrix.summary.errorCodeCounts['frame-payload-exceeded'], 1782);
-  assert.equal(matrix.summary.errorCodeCounts['frame-mtow-exceeded'], 2724);
-  assert.equal(matrix.summary.byBattery['battery-b12-16000'].states.valid, 0);
+  assert.equal(matrix.summary.byTank['tank-vega-10l'].fullTankStates.invalid, 126);
+  assert.equal(matrix.summary.byFill['0%'].states.valid, 222);
+  assert.equal(matrix.summary.byFill['100%'].states.invalid, 516);
+  assert.equal(matrix.summary.errorCodeCounts['frame-payload-exceeded'], undefined,
+    'Phase 2.4.4 payload ratings cover every supplied tank capacity');
+  assert.equal(matrix.summary.errorCodeCounts['frame-mtow-exceeded'], 120);
+  assert.equal(matrix.summary.byBattery['battery-b12-16000'].states.valid, 78);
 });
 
 test('scenario matrix evaluation is isolated and leaves production catalogue and baseline untouched', () => {
@@ -277,7 +278,7 @@ test('scenario matrix evaluation is isolated and leaves production catalogue and
     frameMassProfiles: api.frameMassProfiles,
   }), productionSnapshot);
   const baselineAfter = analysis.evaluateVegaMatrix(api, { id: 'baseline-after' });
-  assert.deepEqual(baselineAfter.summary.states, { valid: 217, warning: 35, invalid: 2988, unknown: 0 });
+  assert.deepEqual(baselineAfter.summary.states, { valid: 548, warning: 395, invalid: 2297, unknown: 0 });
 });
 
 test('payload range evaluation scans every selectable value without assuming monotonicity', () => {
@@ -292,13 +293,19 @@ test('payload range evaluation scans every selectable value without assuming mon
   assert.equal(range.sliderStep, 0.05);
   assert.equal(range.evaluatedPointCount, 101);
   assert.equal(range.nonMonotonic, false);
-  assert.equal(range.maximumFillPassingNoErrors, 2.35);
-  assert.equal(range.maximumFillPassingNoWarnings, 2.35);
-  assert.equal(range.firstInvalidValue, 2.4);
+  assert.equal(range.maximumFillPassingNoErrors, 5);
+  assert.equal(range.maximumFillPassingNoWarnings, 2.55);
+  assert.equal(range.firstInvalidValue, null);
   const atMax = { ...config, payloadKg: range.maximumFillPassingNoErrors };
   const above = { ...config, payloadKg: range.maximumFillPassingNoErrors + 0.05 };
-  assert.equal(api.getConfigurationStatus(atMax, undefined).state, 'valid');
-  assert.equal(api.getConfigurationStatus(above, undefined).state, 'invalid');
+  assert.equal(api.getConfigurationStatus(atMax, undefined).state, 'warning',
+    'full 5 L tank has no errors but retains a thrust-reserve warning');
+  assert.equal(api.getConfigurationStatus(above, undefined).state, 'invalid',
+    'payload beyond tank capacity is invalid');
+  const atNoWarning = { ...config, payloadKg: range.maximumFillPassingNoWarnings };
+  const firstWarning = { ...config, payloadKg: range.maximumFillPassingNoWarnings + 0.05 };
+  assert.equal(api.getConfigurationStatus(atNoWarning, undefined).state, 'valid');
+  assert.equal(api.getConfigurationStatus(firstWarning, undefined).state, 'warning');
   assert.ok(range.segments.length >= 1);
   assert.equal(range.segments[0].start, 0);
   assert.equal(range.segments.at(-1).end, 5);

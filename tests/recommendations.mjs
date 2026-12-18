@@ -132,7 +132,7 @@ test('related errors suppress weaker advice while unrelated recommendations rema
   ]) {
     const configuration = { ...complete, mission: 'agriculture', ...patch };
     assert.ok(api.validateConfiguration(configuration).some((item) => item.level === 'error'));
-    assert.deepEqual(api.getMissionRecommendations(configuration), [frameAdvice, batteryAdvice, rotorInfo]);
+    assert.deepEqual(api.getMissionRecommendations(configuration), [batteryAdvice, rotorInfo]);
   }
 });
 
@@ -181,7 +181,7 @@ test('recommendations are unique, deterministic and ordered for all missions and
       if (mission === 'custom') assert.deepEqual(advice, []);
     }
   }
-  assert.deepEqual(api.getMissionRecommendations({ ...complete, mission: 'agriculture' }), [frameAdvice, batteryAdvice, rotorInfo]);
+  assert.deepEqual(api.getMissionRecommendations({ ...complete, mission: 'agriculture' }), [batteryAdvice, rotorInfo]);
 });
 
 test('delivery: frame payload capacity below 3 kg recommends a larger frame', () => {
@@ -266,7 +266,7 @@ for (const mission of ['agriculture', 'professional', 'custom']) {
   });
 }
 
-for (const [payloadKg, levels] of [[0, []], [2, ['warning']], [4, ['error', 'error', 'warning']]]) {
+for (const [payloadKg, levels] of [[0, []], [2, ['warning']], [4, ['warning']]]) {
   test(`delivery advice leaves state, calculations and validator unchanged at ${payloadKg} kg payload`, () => {
     const configuration = { ...deliveryEmpty, frame: api.frames[1], rotorCount: 4,
       motor: api.motors[3], propeller: propellerById('propeller-p1555'), esc: api.escs[1], battery: api.batteries[3],
@@ -341,14 +341,22 @@ test('professional: battery energy below 200 Wh recommends energy; exactly 200 d
   }
 });
 
-test('professional: suitable complete dataset configuration has no recommendations', () => {
+test('professional: complete dataset configuration below 15 minutes recommends endurance; lighter airframe is suitable', () => {
   const configuration = { ...professionalEmpty, frame: api.frames[1], rotorCount: 4,
     motor: api.motors[6], propeller: propellerById('propeller-p9045'), esc: api.escs[4], battery: api.batteries[4],
     electronics: api.electronics.filter((item) => item.required || item.id === 'electronics-lidar'),
   };
   assert.deepEqual(api.validateConfiguration(configuration), []);
-  assert.ok(api.calculateEstimatedFlightTimeMinutes(configuration) >= 15);
-  assert.deepEqual(api.getMissionRecommendations(configuration), []);
+  const flightMinutes = api.calculateEstimatedFlightTimeMinutes(configuration);
+  assert.ok(flightMinutes > 14 && flightMinutes < 15,
+    `recalibrated 1.50 kg VEGA Quad flight time should be just below 15 min (received ${flightMinutes})`);
+  assert.deepEqual(api.getMissionRecommendations(configuration), [professionalAdvice.endurance]);
+
+  // The same complete dataset component selection with a lighter synthetic airframe clears the threshold.
+  const lighterConfiguration = { ...configuration, frame: { ...api.frames[1], weightKg: 1 } };
+  assert.deepEqual(api.validateConfiguration(lighterConfiguration), []);
+  assert.ok(api.calculateEstimatedFlightTimeMinutes(lighterConfiguration) >= 15);
+  assert.deepEqual(api.getMissionRecommendations(lighterConfiguration), []);
 });
 
 for (const mission of ['agriculture', 'delivery', 'custom']) {
@@ -362,7 +370,7 @@ for (const mission of ['agriculture', 'delivery', 'custom']) {
   });
 }
 
-for (const [payloadKg, levels] of [[0, []], [2, ['warning']], [4, ['error', 'error', 'warning']]]) {
+for (const [payloadKg, levels] of [[0, []], [2, ['warning']], [4, ['warning']]]) {
   test(`professional advice preserves state, calculations and validation at ${payloadKg} kg payload`, () => {
     const configuration = { ...professionalEmpty, frame: api.frames[1], rotorCount: 4,
       motor: api.motors[3], propeller: propellerById('propeller-p1555'), esc: api.escs[1], battery: api.batteries[3],
@@ -380,7 +388,7 @@ for (const [payloadKg, levels] of [[0, []], [2, ['warning']], [4, ['error', 'err
   });
 }
 
-for (const [payloadKg, expectedLevels] of [[0, []], [2, ['warning']], [4, ['error', 'error', 'warning']]]) {
+for (const [payloadKg, expectedLevels] of [[0, []], [2, ['warning']], [4, ['warning']]]) {
   test(`recommendations preserve configuration, calculations and validation at ${payloadKg} kg payload`, () => {
     const configuration = { ...empty, frame: api.frames[1], rotorCount: 4,
       motor: api.motors[3], propeller: propellerById('propeller-p1555'), esc: api.escs[1], battery: api.batteries[3],
@@ -390,8 +398,7 @@ for (const [payloadKg, expectedLevels] of [[0, []], [2, ['warning']], [4, ['erro
     const validation = api.validateConfiguration(configuration);
     const summary = api.calculateBasicSummary(configuration);
     assert.deepEqual(validation.map((item) => item.level), expectedLevels);
-    assert.deepEqual(api.getMissionRecommendations(configuration),
-      payloadKg > configuration.frame.maxPayloadKg ? [batteryAdvice, rotorInfo] : [frameAdvice, batteryAdvice, rotorInfo]);
+    assert.deepEqual(api.getMissionRecommendations(configuration), [batteryAdvice, rotorInfo]);
     assert.deepEqual(configuration, before);
     assert.deepEqual(api.validateConfiguration(configuration), validation);
     assert.deepEqual(api.calculateBasicSummary(configuration), summary);

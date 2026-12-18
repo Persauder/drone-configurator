@@ -328,9 +328,15 @@ dedicated future phase with test evidence.
 - **A:** minimal limit correction for full 5 L compact tank; does not enable full
   10/15 L (payload rating 5 kg). Matrix: 534 valid / 237 warning / 2,469 invalid.
 - **B (recommended for owner review):** meaningful Quad (5 L, 5 kg) vs Hexa
-  (5/10/15 L, 15 kg) differentiation; full 5 L Quad and full 10 L Hexa valid
-  with M5010/B6; full 15 L feasible with thrust-reserve warnings at 24 kg.
-  Matrix: 573 valid / 370 warning / 2,297 invalid.
+  (5/10/15 L, 15 kg) differentiation. Under the scenario-only M5010 5.0 kgf
+  assumption, additional full 5 L Quad and full 10 L Hexa cases are feasible
+  with electrically compatible batteries (B8/B12 with V70); Hexa M5010 + B6
+  remains current-limited at ~360 A > B6 320 A and is not valid. Full 15 L is
+  feasible with thrust-reserve warnings at 24 kg. Matrix: 573 valid / 370
+  warning / 2,297 invalid. **Phase 2.4.4 correction:** the earlier statement
+  that full 10 L Hexa becomes valid with M5010/B6 was a documentation error.
+  The validator correctly flags the current limit; electrical rules are not
+  relaxed and production M5010 remains 4.5 kgf.
 - **C:** reinforced structure and higher limits plus scenario-only high-lift
   motor. Existing-motor matrix: 534 valid / 411 warning / 2,295 invalid (full
   15 L still thrust-limited warnings; no green full 15 L without new motor).

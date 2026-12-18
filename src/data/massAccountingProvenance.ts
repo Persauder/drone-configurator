@@ -50,24 +50,27 @@ for (const frame of frames) {
   if (frame.id === 'frame-aster-450') {
     note = 'Counted once from the resolved frame profile. Catalogue mass is 0.45 kg; the 7.44 g battery tray/strap estimate is not a separate web entry and whether it is included is unverified. Arms, motor housings, mounts and fasteners have no sub-mass records.';
   } else if (frame.id === 'frame-aster-680') {
-    note = 'Counted once from the resolved frame profile. No documented component breakdown confirms whether arms, landing supports, upper shell, motor mounts, payload cradle, internal bay and hardware are included.';
+    note = 'Counted once from the resolved frame profile (Phase 2.4.4 recalibrated PROJECT_ESTIMATE modular masses: Quad 1.50 kg, Hexa 1.95 kg). No documented component breakdown confirms whether arms, landing supports, upper shell, motor mounts, payload cradle, internal bay and hardware are included.';
   } else if (frame.id === 'frame-aster-960') {
     note = 'Counted once from the resolved frame profile; reserved/unimplemented frame with no production geometry and no component mass breakdown.';
   }
+  const estimatedFrame = frame.id === 'frame-aster-680';
   add({
     id: `mass:frame:${frame.id}`,
     category: 'frame',
     name: frame.name,
     componentId: frame.id,
     catalogueField: 'weightKg',
-    classifications: ['individually-counted'],
+    classifications: estimatedFrame ? ['individually-counted', 'estimated'] : ['individually-counted'],
     countedInCalculator: true,
     separateCatalogMassEntry: true,
-    estimated: false,
+    estimated: estimatedFrame,
     missingMassData: false,
     potentiallyDuplicated: false,
     inclusionStatus: 'unverified',
-    sourceReference: 'src/data/frames.ts; src/configurator/calculator.ts',
+    sourceReference: estimatedFrame
+      ? 'src/data/frames.ts; src/data/frameLayoutProfiles.ts; src/data/frameMassProfiles.ts (Phase 2.4.4 PROJECT_ESTIMATE); src/configurator/calculator.ts'
+      : 'src/data/frames.ts; src/configurator/calculator.ts',
     note,
   });
 }
@@ -259,8 +262,8 @@ add({
   missingMassData: true,
   potentiallyDuplicated: true,
   inclusionStatus: 'unverified',
-  sourceReference: 'Phase 2.2 mass accounting audit; src/data/frames.ts; VEGA Blender assets',
-  note: 'No component breakdown exists for the 1.2 kg VEGA frame mass; inclusion of arms, landing supports, shell, mounts, payload cradle, internal bay tray and hardware is unverified. No arbitrary breakdown or percentage is added.',
+  sourceReference: 'Phase 2.2 mass accounting audit; Phase 2.4.4 recalibration; src/data/frames.ts; src/data/frameMassProfiles.ts; VEGA Blender assets',
+  note: 'Phase 2.4.4 provides a provisional PROJECT_ESTIMATE modular breakdown (Quad 1.50 kg / Hexa 1.95 kg) for shared chassis/tray/landing/cradle, shell, arms and motor mounts; physical verification and whether additional internal bay/hardware is included remain unverified. This audit entry stays excluded from the calculator to avoid double-counting; no arbitrary extra mass or percentage is added.',
 });
 add({
   id: 'mass:aster450-battery-tray-straps',

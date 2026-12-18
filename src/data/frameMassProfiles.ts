@@ -9,7 +9,7 @@ import type {
 import type { SpecificationMetadata } from '../configurator/specificationProvenance';
 
 const SOURCE_REFERENCE_BASE =
-  'src/data/frameMassProfiles.ts; Phase 2.3.2 provisional modular frame mass simulation';
+  'src/data/frameMassProfiles.ts; Phase 2.4.4 recalibrated provisional modular frame mass simulation (PROJECT_ESTIMATE)';
 
 const roundMass = (value: number): number => Number(value.toFixed(6));
 
@@ -270,31 +270,31 @@ interface ScenarioInput {
 
 const scenarioInputs: readonly ScenarioInput[] = [
   {
-    id: 'legacy-anchored-provisional',
-    name: 'Legacy-anchored provisional baseline (active default)',
+    id: 'recalibrated-provisional-2-4-4',
+    name: 'Phase 2.4.4 recalibrated provisional model (active default)',
     status: 'active-provisional-default',
-    description: 'Provisional educational modular allocation anchored to the unverified legacy VEGA 1.2 kg frame catalogue value for Quad. Hexa adds two physical arm assemblies, two frame-owned motor mounting structures and a larger/different upper shell. Not a measured or manufacturer-verified mass specification.',
+    description: 'Phase 2.4.4 recalibrated educational modular allocation based on the approved Scenario B structural mass targets: Quad 1.50 kg and Hexa 1.95 kg. Shared structure 0.58 kg; Quad adds shell 0.30 kg, 4 arms x 0.12 kg and 4 motor mounts x 0.035 kg; Hexa adds shell 0.44 kg, 6 arms x 0.12 kg and 6 motor mounts x 0.035 kg. Marked PROJECT_ESTIMATE; not a measured or manufacturer-verified mass specification.',
     shared: {
-      centralChassisKg: 0.26,
-      electronicsTrayKg: 0.04,
-      landingSupportsKg: 0.12,
-      payloadCradleKg: 0.08,
+      centralChassisKg: 0.30,
+      electronicsTrayKg: 0.05,
+      landingSupportsKg: 0.14,
+      payloadCradleKg: 0.09,
     },
     quad: {
-      upperShellKg: 0.16,
-      armAssemblyUnitKg: 0.105,
-      motorMountUnitKg: 0.03,
+      upperShellKg: 0.30,
+      armAssemblyUnitKg: 0.12,
+      motorMountUnitKg: 0.035,
     },
     hexa: {
-      upperShellKg: 0.20,
-      armAssemblyUnitKg: 0.105,
-      motorMountUnitKg: 0.03,
+      upperShellKg: 0.44,
+      armAssemblyUnitKg: 0.12,
+      motorMountUnitKg: 0.035,
     },
     assumptions: [
-      'Shared central chassis + tray + landing supports + payload cradle = 0.50 kg provisional estimate anchored to the legacy VEGA 1.2 kg total.',
-      'Quad shell 0.16 kg + 4 arms x 0.105 kg + 4 motor mounts x 0.030 kg = 0.70 kg layout-specific provisional estimate; Quad total 1.20 kg.',
-      'Hexa shell 0.20 kg + 6 arms x 0.105 kg + 6 motor mounts x 0.030 kg = 1.01 kg layout-specific provisional estimate; Hexa total 1.51 kg.',
-      'Values are transparent rounded simulation estimates for review; they are not derived from Blender external dimensions, a generic model density, or manufacturer data.',
+      'Shared central chassis + electronics tray + landing supports + payload cradle = 0.30 + 0.05 + 0.14 + 0.09 = 0.58 kg Phase 2.4.4 PROJECT_ESTIMATE allowance.',
+      'Quad shell 0.30 kg + 4 arms x 0.12 kg + 4 motor mounts x 0.035 kg = 0.92 kg layout-specific provisional estimate; Quad total 0.58 + 0.92 = 1.50 kg.',
+      'Hexa shell 0.44 kg + 6 arms x 0.12 kg + 6 motor mounts x 0.035 kg = 1.37 kg layout-specific provisional estimate; Hexa total 0.58 + 1.37 = 1.95 kg.',
+      'Values are transparent rounded Phase 2.4.4 PROJECT_ESTIMATE simulation assumptions; they are not derived from Blender external dimensions, a generic model density, or manufacturer data, and require physical measurement before engineering use.',
     ],
   },
   {
@@ -432,7 +432,7 @@ export const frameMassScenarios: readonly FrameMassScenario[] = Object.freeze(
   }),
 );
 
-export const ACTIVE_FRAME_MASS_SCENARIO_ID = 'legacy-anchored-provisional' as const;
+export const ACTIVE_FRAME_MASS_SCENARIO_ID = 'recalibrated-provisional-2-4-4' as const;
 
 const activeScenario = frameMassScenarios.find(
   (scenario) => scenario.id === ACTIVE_FRAME_MASS_SCENARIO_ID,

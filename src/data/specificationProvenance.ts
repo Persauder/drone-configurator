@@ -77,7 +77,35 @@ for (const frame of frames) {
     if (field === 'weightKg' && frame.id === 'frame-aster-450') {
       note = 'Project catalogue baseline ("Approved catalog mass"). The 7.44 g battery tray/strap estimate is not a separate web mass entry; whether it is included is unverified.';
     } else if (field === 'weightKg' && frame.id === 'frame-aster-680') {
-      note = 'Project catalogue baseline for the modular VEGA frame. No published breakdown confirms whether arms, landing supports, shell, mounts, payload cradle, internal bay, wiring or fasteners are included.';
+      add('frame', frame.id, field, meta(
+        'PROJECT_ESTIMATE',
+        `${FRAME_SOURCE}; src/data/frameMassProfiles.ts; src/data/frameLayoutProfiles.ts; Phase 2.4.4 recalibration`,
+        unit,
+        'estimated',
+        'Phase 2.4.4 PROJECT_ESTIMATE modular structural mass: VEGA Quad 1.50 kg (shared 0.58 + layout 0.92) and Hexa 1.95 kg (shared 0.58 + layout 1.37). Rounded provisional simulation values, not a measured physical mass; no published breakdown confirms whether arms, landing supports, shell, mounts, payload cradle, internal bay, wiring or fasteners are included.',
+        true,
+      ));
+      continue;
+    } else if (field === 'maxPayloadKg' && frame.id === 'frame-aster-680') {
+      add('frame', frame.id, field, meta(
+        'PROJECT_ESTIMATE',
+        `${FRAME_SOURCE}; src/data/frameLayoutProfiles.ts; Phase 2.4.4 recalibration`,
+        unit,
+        'estimated',
+        'Phase 2.4.4 PROJECT_ESTIMATE payload rating: VEGA Quad 5 kg / Hexa 15 kg, aligned to full 5 L Compact and 15 L Extended tank liquid mass at 1 kg/L. Provisional simulation rating, not a verified physical specification.',
+        true,
+      ));
+      continue;
+    } else if (field === 'maxTakeoffWeightKg' && frame.id === 'frame-aster-680') {
+      add('frame', frame.id, field, meta(
+        'PROJECT_ESTIMATE',
+        `${FRAME_SOURCE}; src/data/frameLayoutProfiles.ts; Phase 2.4.4 recalibration`,
+        unit,
+        'estimated',
+        'Phase 2.4.4 PROJECT_ESTIMATE MTOW: VEGA Quad 12 kg / Hexa 24 kg. Provisional simulation limits pending structural/load verification; not manufacturer or certified limits.',
+        true,
+      ));
+      continue;
     } else if (frame.id === 'frame-aster-960') {
       note = 'Reserved catalogue entry with no production geometry. Catalogue baseline is retained; no dimensions are inferred from the frame name or ID.';
     } else if (field === 'maxPropellerDiameterInch' && frame.id === 'frame-aster-680') {

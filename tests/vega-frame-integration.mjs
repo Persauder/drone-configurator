@@ -530,7 +530,7 @@ test('VEGA rotor count drives motor, propeller and individual ESC quantities and
   assert.equal(calculateEscQuantity(individualEsc, undefined), 0);
 
   const perRotorMass = motor.weightKg + propeller.weightKg + individualEsc.weightKg;
-  const vegaStructuralMassDifference = 1.51 - 1.2;
+  const vegaStructuralMassDifference = 1.95 - 1.5;
   assert.ok(Math.abs(calculateTotalMass(hexa) - calculateTotalMass(quad)
     - (2 * perRotorMass + vegaStructuralMassDifference)) < 1e-12,
     'Hexa adds structural mass plus two motor + propeller + individual ESC masses');

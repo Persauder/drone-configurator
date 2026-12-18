@@ -28,7 +28,7 @@ test('complete dataset configuration is valid', () => {
 
 for (const [name, validate, patch, code] of [
   ['payload exceeds frame limit', api.validateFrameLimits,
-    { payloadKg: 3.01 }, 'frame-payload-exceeded'],
+    { payloadKg: 5.01 }, 'frame-payload-exceeded'],
   ['MTOW exceeded', api.validateFrameLimits,
     { frame: { ...base.frame, maxTakeoffWeightKg: 3.67 } }, 'frame-mtow-exceeded'],
   ['propeller too large', api.validateFrameLimits,

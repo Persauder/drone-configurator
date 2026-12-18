@@ -459,10 +459,12 @@ export function calculateMassBreakdown(
     const totalMassKg = unitMassKg;
     const metadata = metadataFor('agriculturalModule', tank.id, 'emptyMassKg');
     const estimated = tank.massEstimated === true || metadata?.estimated === true;
-    const missingLabel = `${tank.name} empty mass`;
+    const isLiquidTank = tank.family === 'liquid-tank';
+    const massLabel = isLiquidTank ? 'empty mass' : 'mass';
+    const missingLabel = `${tank.name} ${massLabel}`;
     const item: MassBreakdownItem = Object.freeze({
       id: `agriculturalModule:${tank.id}`,
-      name: `${tank.name} (empty mass)`,
+      name: `${tank.name} (${massLabel})`,
       quantity: 1,
       ...(unitMassKg !== undefined ? { unitMassKg } : {}),
       ...(totalMassKg !== undefined ? { totalMassKg } : {}),
@@ -471,7 +473,9 @@ export function calculateMassBreakdown(
       includedInTotal: totalMassKg !== undefined,
       provenance: metadata,
       ...(totalMassKg === undefined ? { missingReason: missingLabel } : {}),
-      note: `${metadata?.note ?? ''} Nominal tank capacity${tank.capacityL !== undefined ? ` (${tank.capacityL} L)` : ''} is not mass; selected liquid volume/payload is counted separately in Liquid / Payload.`.trim(),
+      note: isLiquidTank
+        ? `${metadata?.note ?? ''} Nominal tank capacity${tank.capacityL !== undefined ? ` (${tank.capacityL} L)` : ''} is not mass; selected liquid volume/payload is counted separately in Liquid / Payload.`.trim()
+        : `${metadata?.note ?? ''} Agricultural equipment mass counted once in its own category; optional power is handled by the auxiliary power accounting helpers.`.trim(),
     });
     categories.push(finalizeCategory('agriculturalModule', true, [item], totalMassKg === undefined ? [missingLabel] : []));
   } else {

@@ -230,20 +230,44 @@ test('pure slider presentation builds segmented gradient, marker, bubble and acc
   const accounting = api.calculatePayloadAccounting(vega);
   const display = api.buildPayloadSliderDisplay(zones, accounting);
   assert.match(display.gradient, /#34D399/);
-  assert.match(display.gradient, /#F87171/);
-  assert.match(display.gradient, /90%|89\./);
+  assert.match(display.gradient, /#FBBF24/);
+  assert.doesNotMatch(display.gradient, /#F87171/,
+    'M4012 Quad 2.8 kg stays inside the recalibrated valid/warning range');
+  assert.match(display.gradient, /58%|57\./);
   assert.equal(display.bubbleText, '2.8 kg');
-  assertClose(display.thumbPercent, (2.8 / 3) * 100, 1e-9);
-  assert.equal(display.state, 'invalid');
-  assert.equal(display.statusText, 'Status: Invalid');
+  assertClose(display.thumbPercent, (2.8 / 5) * 100, 1e-9);
+  assert.equal(display.state, 'valid');
+  assert.equal(display.statusText, 'Status: Valid');
   assert.match(display.ariaValueText, /2\.8 kg/);
-  assert.match(display.ariaValueText, /Invalid/);
-  assert.match(display.feedbackMessage, /Payload exceeds mass budget by 0\.133 kg\./);
-  assert.match(display.feedbackMessage, /Maximum takeoff mass exceeded by 0\.133 kg\./);
+  assert.match(display.ariaValueText, /Valid/);
+  assert.equal(display.feedbackMessage, '');
   assert.ok(display.marker);
-  assertClose(display.marker.leftPercent, (2.667 / 3) * 100, 1e-9);
-  assert.match(display.marker.label, /Mass limit: 2\.67 kg/);
+  assertClose(display.marker.leftPercent, 100, 1e-9);
+  assert.match(display.marker.label, /Mass limit: 5 kg/);
   assert.match(display.marker.tooltip, /not a guaranteed safe flight limit/i);
+
+  // Quad M3508 with a 5 L tank retains a genuine green/yellow/red range.
+  const heavyZones = api.calculatePayloadZones(safeVega({
+    motor: byId(api.motors, 'motor-m3508'),
+    propeller: byId(api.propellers, 'propeller-vega-v240'),
+    esc: byId(api.escs, 'esc-v40'),
+    agriculturalModule: tank5,
+    payloadKg: 4.5,
+  }));
+  const heavyDisplay = api.buildPayloadSliderDisplay(
+    heavyZones,
+    api.calculatePayloadAccounting(safeVega({
+      motor: byId(api.motors, 'motor-m3508'),
+      propeller: byId(api.propellers, 'propeller-vega-v240'),
+      esc: byId(api.escs, 'esc-v40'),
+      agriculturalModule: tank5,
+      payloadKg: 4.5,
+    })),
+  );
+  assert.match(heavyDisplay.gradient, /#F87171/);
+  assert.equal(heavyDisplay.state, 'invalid');
+  assert.equal(heavyDisplay.statusText, 'Status: Invalid');
+  assert.match(heavyDisplay.feedbackMessage, /thrust-to-weight-insufficient/);
 
   const tankConfig = safeVega({
     rotorCount: 4,
@@ -490,17 +514,20 @@ test('slider cache is reused during payload dragging and refreshed after compone
   assert.equal(afterDrag.hits, 4, 'each payload update reuses the cached zone map');
   assert.equal(zoneState.dataset.state, 'valid');
 
-  // Component change invalidates cache and updates marker/status/thresholds.
+  // Component change invalidates cache and refreshes the cached zone map.
   store.setBattery('battery-b8-12000');
   control.update(store.configuration);
   const afterBattery = api.getPayloadZoneCacheStats();
   assert.equal(afterBattery.misses, 2);
-  assert.ok(marker.style.left !== '88.9%');
   const accounting = api.calculatePayloadAccounting(store.configuration);
-  assertClose(parseFloat(marker.style.left), (accounting.availablePayloadKg / 3) * 100, 1e-6);
+  assertClose(parseFloat(marker.style.left), (accounting.availablePayloadKg / 5) * 100, 1e-6);
   slider.value = '3';
   slider.dispatch('input');
-  assert.equal(zoneState.dataset.state, 'invalid');
+  assert.equal(zoneState.dataset.state, 'warning');
+  slider.value = '5';
+  slider.dispatch('input');
+  assert.equal(zoneState.dataset.state, 'warning');
+  assert.equal(elements['#workshop-payload-slider'].max, '5');
 
   // Frame switch refreshes range, marker availability and current state.
   store.setFrame('frame-aster-450');

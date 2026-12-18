@@ -132,8 +132,8 @@ test('mass breakdown exposes every category and the frame structure component ro
   assert.equal(frame.complete, true);
   assert.equal(frame.estimated, true);
   assert.equal(frame.status, 'estimated');
-  assert.equal(frame.totalMassKg, 1.51);
-  assert.equal(frame.knownSubtotalKg, 1.51);
+  assert.equal(frame.totalMassKg, 1.95);
+  assert.equal(frame.knownSubtotalKg, 1.95);
   assert.deepEqual(frame.items.map((item) => item.name), [
     'Central chassis',
     'Internal electronics tray',
@@ -331,7 +331,7 @@ test('known subtotal consistency is preserved for incomplete Core structural mas
   assert.equal(frame.selected, true);
   assert.equal(frame.complete, false);
   assert.equal(frame.status, 'incomplete');
-  assert.equal(frame.knownSubtotalKg, 0.5);
+  assert.equal(frame.knownSubtotalKg, 0.58);
   assert.equal(frame.totalMassKg, undefined);
   assert.ok(frame.missing.some((reason) => /No VEGA arm layout selected/i.test(reason)));
   assert.equal(breakdown.total.complete, false);
@@ -351,7 +351,7 @@ test('coaxial concepts retain inherited frame breakdown while total mass remains
   });
   const breakdown = api.calculateMassBreakdown(coaxial);
   assert.equal(breakdown.frameStructure.layoutName, 'Quad');
-  assert.equal(breakdown.frameStructure.totalMassKg, 1.2);
+  assert.equal(breakdown.frameStructure.totalMassKg, 1.5);
   const frame = api.getMassBreakdownCategory(breakdown, 'frameStructure');
   assert.equal(frame.complete, true);
   assert.equal(frame.items.find((item) => item.name === 'Arms').quantity, 4);
@@ -393,9 +393,9 @@ test('mass breakdown view model updates immediately for Quad/Hexa switching and 
     assert.ok(quadLabels.includes(expected), `Quad breakdown includes ${expected}`);
   }
   const quadFrameRow = quadView.rows.find((row) => row.id === 'category:frameStructure');
-  assert.equal(quadFrameRow.valueText, '~1.2 kg');
+  assert.equal(quadFrameRow.valueText, '~1.5 kg');
   assert.equal(quadFrameRow.estimated, true);
-  assert.equal(quadView.rows.find((row) => row.id === 'vega-structural-arm-assemblies').valueText, '~0.42 kg');
+  assert.equal(quadView.rows.find((row) => row.id === 'vega-structural-arm-assemblies').valueText, '~0.48 kg');
   assert.equal(quadView.rows.filter((row) => row.estimated).every((row) => row.valueText.startsWith('~')), true,
     'estimated values carry an approximate indicator');
 
@@ -405,13 +405,13 @@ test('mass breakdown view model updates immediately for Quad/Hexa switching and 
   assert.equal(hexaLabels.includes('Arms \u00d7 6'), true);
   assert.equal(hexaLabels.includes('Motor mounting structures \u00d7 6'), true);
   assert.equal(hexaLabels.includes('Arms \u00d7 4'), false);
-  assert.equal(hexaView.rows.find((row) => row.id === 'category:frameStructure').valueText, '~1.51 kg');
-  assert.equal(hexaView.rows.find((row) => row.id === 'vega-structural-arm-assemblies').valueText, '~0.63 kg');
+  assert.equal(hexaView.rows.find((row) => row.id === 'category:frameStructure').valueText, '~1.95 kg');
+  assert.equal(hexaView.rows.find((row) => row.id === 'vega-structural-arm-assemblies').valueText, '~0.72 kg');
   assert.equal(hexaView.total.valueText, api.formatMassBreakdownKg(api.calculateTotalMass(configuration), true));
 
   assert.equal(store.setRotorCount(4).ok, true);
   const restoredView = api.buildMassBreakdownViewModel(configuration);
-  assert.equal(restoredView.rows.find((row) => row.id === 'category:frameStructure').valueText, '~1.2 kg');
+  assert.equal(restoredView.rows.find((row) => row.id === 'category:frameStructure').valueText, '~1.5 kg');
   assert.equal(restoredView.rows.some((row) => row.label === 'Arms \u00d7 4'), true);
 });
 

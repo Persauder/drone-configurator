@@ -299,7 +299,7 @@ test('complete catalogue inventory, references, provenance and frame/mission ava
   assert.equal(quality.missingProvenance.length, 0);
   assert.equal(quality.missingSourceReferences.length, 0);
   assert.equal(quality.unsupportedPerformanceClaims.length, 0);
-  assert.equal(quality.estimatedValues.length, 18);
+  assert.equal(quality.estimatedValues.length, 21);
   assert.equal(quality.conceptualComponentRecords.length, 14);
   assert.equal(quality.massAccounting.entries.length, 65);
   assert.equal(quality.massAccounting.summary.missingMassDataIds.length, 12);
@@ -605,7 +605,7 @@ test('mass accounting is consistent across calculator, frame, breakdown, electro
       escQty: 1, motorsQty: 4, propQty: 4,
     }],
     ['vegaQuad', safeVega(), {
-      total: 4.833, frame: 1.2, escQty: 4, motorsQty: 4, propQty: 4,
+      total: 5.133, frame: 1.5, escQty: 4, motorsQty: 4, propQty: 4,
     }],
     ['vegaHexaBoundary', makeConfig({
       frame: vegaFrame, rotorCount: 6,
@@ -617,12 +617,12 @@ test('mass accounting is consistent across calculator, frame, breakdown, electro
       agriculturalModule: byId(api.agriculturalModules, 'tank-vega-10l'),
       payloadKg: 0,
     }), {
-      total: 7.473, frame: 1.51, escQty: 6, motorsQty: 6, propQty: 6,
+      total: 7.913, frame: 1.95, escQty: 6, motorsQty: 6, propQty: 6,
     }],
     ['vegaWithMultispectral', safeVega({
       electronics: [...required, camera, multispectral],
     }), {
-      total: 4.883, frame: 1.2, escQty: 4, motorsQty: 4, propQty: 4,
+      total: 5.183, frame: 1.5, escQty: 4, motorsQty: 4, propQty: 4,
     }],
   ];
   for (const [name, config, expected] of configs) {
@@ -693,7 +693,7 @@ test('mass accounting is consistent across calculator, frame, breakdown, electro
   assertClose(api.getMassBreakdownCategory(tankBreakdown, 'liquidPayload').totalMassKg, 4.25);
   assert.equal(api.getMassBreakdownCategory(tankBreakdown, 'agriculturalModule').items[0].quantity, 1);
   assert.equal(api.getMassBreakdownCategory(tankBreakdown, 'liquidPayload').items[0].quantity, 1);
-  assertClose(api.calculateTotalMass(tankConfig), 7.523 + 4.25, 1e-9);
+  assertClose(api.calculateTotalMass(tankConfig), 7.963 + 4.25, 1e-9);
   assertClose(tankConfig.payloadKg, 4.25, 1e-12, 'liquid payload mass remains single source');
 
   // Coaxial concepts keep catalogue electronics accounting but no total mass.
@@ -707,7 +707,7 @@ test('mass accounting is consistent across calculator, frame, breakdown, electro
   assert.equal(coaxialBreakdown.total.status, 'unavailable');
   assert.equal(coaxialBreakdown.total.totalMassKg, undefined);
   assert.equal(coaxialBreakdown.total.knownSubtotalKg, undefined);
-  assertClose(coaxialBreakdown.frameStructure.totalMassKg, 1.2);
+  assertClose(coaxialBreakdown.frameStructure.totalMassKg, 1.5);
   const coaxialElectronics = api.calculateElectronicsAccounting(coaxial);
   assertClose(coaxialElectronics.completeMassKg, 0.273);
   assertClose(coaxialElectronics.completePowerW, 13.016);
@@ -784,29 +784,29 @@ test('mass accounting is consistent across calculator, frame, breakdown, electro
     assertClose(model.value, 10 * fraction);
     assertClose(model.liquidMassKg, 10 * fraction);
     assertClose(model.fillPercent, fraction * 100);
-    assertClose(model.frameLoadPercent, (10 * fraction / 3) * 100);
+    assertClose(model.frameLoadPercent, (10 * fraction / 15) * 100);
     assert.equal(model.emptyTankMassKg, 0.45);
     assert.equal(model.emptyTankMassEstimated, true);
-    assertClose(api.calculateTotalMass(config), 7.473 + 10 * fraction, 1e-9);
+    assertClose(api.calculateTotalMass(config), 7.913 + 10 * fraction, 1e-9);
   }
   assert.equal(api.parsePayloadInput('liquid', 10.1, { max: 10, unit: 'L', tankName: 'Standard Tank' }).ok, false);
   assert.equal(api.parsePayloadInput('liquid', -1, { max: 10, unit: 'L' }).ok, false);
   assert.equal(api.parsePayloadInput('standard', 1.25, { max: 3, unit: 'kg' }).ok, true);
 });
 
-test('Multispectral boundary fixture: VEGA Hexa 7.473 kg valid vs 7.523 kg MTOW-invalid and reversible', () => {
+test('Multispectral boundary fixture: VEGA Hexa 23.963 kg warning/MTOW-valid vs 24.013 kg MTOW-invalid and reversible', () => {
   const config = structuredClone(api.configuration);
   const store = createStore(config);
   for (const action of [
     () => store.selectMission('custom'),
     () => store.setFrame('frame-aster-680'),
     () => store.setRotorCount(6),
-    () => store.setMotor('motor-m4012'),
-    () => store.setPropeller('propeller-vega-v280'),
+    () => store.setMotor('motor-m5010'),
+    () => store.setPropeller('propeller-vega-v300'),
     () => store.setEsc('esc-v70'),
-    () => store.setBattery('battery-b8-12000'),
-    () => store.setAgriculturalModule('tank-vega-10l'),
-    () => store.setPayloadKg(0),
+    () => store.setBattery('battery-b12-16000'),
+    () => store.setAgriculturalModule('tank-vega-15l'),
+    () => store.setPayloadKg(13.25),
   ]) {
     actionOk(action());
   }
@@ -814,18 +814,18 @@ test('Multispectral boundary fixture: VEGA Hexa 7.473 kg valid vs 7.523 kg MTOW-
     'electronics-camera', 'electronics-flight-controller',
     'electronics-gnss', 'electronics-rc-receiver',
   ]);
-  assertClose(api.calculateTotalMass(config), 7.473, 1e-12);
-  assert.equal(api.getConfigurationStatus(config).state, 'valid');
-  assertClose(frameMargin(config), 0.027, 1e-12);
+  assertClose(api.calculateTotalMass(config), 23.963, 1e-12);
+  assert.equal(api.getConfigurationStatus(config).state, 'warning');
+  assertClose(frameMargin(config), 0.037, 1e-12);
   assert.equal(api.validateConfiguration(config).some((message) => message.code === 'frame-mtow-exceeded'), false);
   const flightBefore = api.getDisplayResults(config).summary.estimatedFlightTimeMinutes;
   assert.ok(typeof flightBefore === 'number' && flightBefore > 0);
   const beforeSnapshot = snapshot(config);
 
   actionOk(store.setElectronicsSelected('electronics-multispectral-camera', true));
-  assertClose(api.calculateTotalMass(config), 7.523, 1e-12);
+  assertClose(api.calculateTotalMass(config), 24.013, 1e-12);
   assert.equal(api.getConfigurationStatus(config).state, 'invalid');
-  assertClose(frameMargin(config), -0.023, 1e-12);
+  assertClose(frameMargin(config), -0.013, 1e-12);
   const mtowMessages = api.validateConfiguration(config)
     .filter((message) => message.code === 'frame-mtow-exceeded');
   assert.equal(mtowMessages.length, 1);
@@ -837,9 +837,9 @@ test('Multispectral boundary fixture: VEGA Hexa 7.473 kg valid vs 7.523 kg MTOW-
   actionOk(store.setElectronicsSelected('electronics-multispectral-camera', false));
   assert.equal(snapshot(config), beforeSnapshot,
     'removing the sensor restores original configuration and calculated values');
-  assert.equal(api.getConfigurationStatus(config).state, 'valid');
-  assertClose(api.calculateTotalMass(config), 7.473, 1e-12);
-  assertClose(frameMargin(config), 0.027, 1e-12);
+  assert.equal(api.getConfigurationStatus(config).state, 'warning');
+  assertClose(api.calculateTotalMass(config), 23.963, 1e-12);
+  assertClose(frameMargin(config), 0.037, 1e-12);
   assert.ok(Math.abs(
     api.getDisplayResults(config).summary.estimatedFlightTimeMinutes - flightBefore,
   ) < 1e-9);
@@ -914,10 +914,10 @@ test('standard, multispectral and combined 3240 VEGA scenarios preserve expected
   const msMatrix = matrix(true);
   assert.equal(standardMatrix.length, 324);
   assert.equal(msMatrix.length, 324);
-  assert.equal(standardMatrix.filter((row) => row.status === 'valid').length, 83);
-  assert.equal(standardMatrix.filter((row) => row.status === 'invalid').length, 241);
-  assert.equal(msMatrix.filter((row) => row.status === 'valid').length, 82);
-  assert.equal(msMatrix.filter((row) => row.status === 'invalid').length, 242);
+  assert.equal(standardMatrix.filter((row) => row.status === 'valid').length, 111);
+  assert.equal(standardMatrix.filter((row) => row.status === 'invalid').length, 213);
+  assert.equal(msMatrix.filter((row) => row.status === 'valid').length, 111);
+  assert.equal(msMatrix.filter((row) => row.status === 'invalid').length, 213);
 
   for (let index = 0; index < standardMatrix.length; index++) {
     const base = standardMatrix[index];
@@ -948,12 +948,15 @@ test('standard, multispectral and combined 3240 VEGA scenarios preserve expected
       expectedFlightAvailable, `${base.key}: standard flight-time availability`);
   }
 
-  assert.equal(standardMatrix.filter((row) => api.getConfigurationStatus({
-    ...row.config, payloadKg: row.tankCapacityL,
-  }).state === 'invalid').length, 324);
-  assert.equal(msMatrix.filter((row) => api.getConfigurationStatus({
-    ...row.config, payloadKg: row.tankCapacityL,
-  }).state === 'invalid').length, 324);
+  for (const matrixRows of [standardMatrix, msMatrix]) {
+    const fullCounts = { valid: 0, warning: 0, invalid: 0, incomplete: 0 };
+    for (const row of matrixRows) {
+      fullCounts[api.getConfigurationStatus({
+        ...row.config, payloadKg: row.tankCapacityL,
+      }).state]++;
+    }
+    assert.deepEqual(fullCounts, { valid: 12, warning: 54, invalid: 258, incomplete: 0 });
+  }
 
   let combinedRows = 0;
   const fractions = [0, 0.25, 0.5, 0.75, 1];
@@ -973,7 +976,8 @@ test('standard, multispectral and combined 3240 VEGA scenarios preserve expected
         assertClose(model.value, payloadKg);
         assertClose(model.liquidMassKg, payloadKg);
         assertClose(model.fillPercent, fraction * 100);
-        assertClose(model.frameLoadPercent, (payloadKg / 3) * 100);
+        const maxPayload = api.resolveFrameSpecificationForConfiguration(rowConfig).maxPayloadKg;
+        assertClose(model.frameLoadPercent, (payloadKg / maxPayload) * 100);
         const status = api.getConfigurationStatus(rowConfig);
         const validation = api.validateConfiguration(rowConfig);
         assert.equal(validation.some((message) => message.code === 'calculation-data-missing'), false);
@@ -1145,7 +1149,7 @@ test('configuration transitions leave no stale, duplicated or incompatible compo
     actionOk(store.setFrame('frame-aster-680'));
     assert.equal(api.getConfigurationStatus(config).state, 'incomplete');
     const coreBreakdown = api.calculateMassBreakdown(config);
-    assertClose(coreBreakdown.frameStructure.knownSubtotalKg, 0.5);
+    assertClose(coreBreakdown.frameStructure.knownSubtotalKg, 0.58);
     assert.equal(coreBreakdown.frameStructure.complete, false);
     assert.equal(api.getMassAccountingStatus(config).missing.includes('Frame structure layout'), true);
     actionOk(store.setRotorCount(4));
@@ -1156,11 +1160,11 @@ test('configuration transitions leave no stale, duplicated or incompatible compo
     actionOk(store.setAgriculturalModule('tank-vega-5l'));
     actionOk(store.setElectronicsSelected('electronics-multispectral-camera', true));
     const quadMass = api.calculateTotalMass(config);
-    assertClose(api.calculateMassBreakdown(config).frameStructure.totalMassKg, 1.2);
+    assertClose(api.calculateMassBreakdown(config).frameStructure.totalMassKg, 1.5);
     assert.equal(api.getMassBreakdownCategory(api.calculateMassBreakdown(config), 'esc').items[0].quantity, 4);
     assert.equal(api.getMassBreakdownCategory(api.calculateMassBreakdown(config), 'motors').items[0].quantity, 4);
     actionOk(store.setRotorCount(6));
-    assertClose(api.calculateMassBreakdown(config).frameStructure.totalMassKg, 1.51);
+    assertClose(api.calculateMassBreakdown(config).frameStructure.totalMassKg, 1.95);
     assert.equal(api.getMassBreakdownCategory(api.calculateMassBreakdown(config), 'esc').items[0].quantity, 6);
     assert.equal(api.getMassBreakdownCategory(api.calculateMassBreakdown(config), 'motors').items[0].quantity, 6);
     assert.equal(config.electronics.some((item) => item.id === 'electronics-multispectral-camera'), true);
@@ -1200,7 +1204,7 @@ test('configuration transitions leave no stale, duplicated or incompatible compo
     const standardMass = api.calculateTotalMass(config);
     const standardFlight = api.getDisplayResults(config).summary.estimatedFlightTimeMinutes;
     assert.equal(api.getConfigurationStatus(config).state, 'valid');
-    assertClose(standardMass, 4.883, 1e-9);
+    assertClose(standardMass, 5.183, 1e-9);
     actionOk(store.setMotor('motor-vega-coaxial-reinforced'));
     assert.equal(config.motor.coaxial, true);
     assert.equal(api.calculateTotalMass(config), undefined);
@@ -1310,7 +1314,7 @@ test('configuration transitions leave no stale, duplicated or incompatible compo
     actionOk(store.setAgriculturalModule('tank-vega-10l'));
     assert.equal(config.payloadKg, 0);
     assert.equal(config.savedPayloadKg, 1.2);
-    const baseWithoutTank = 7.023;
+    const baseWithoutTank = 7.463;
     actionOk(store.setPayloadKg(7));
     assertClose(api.calculateTotalMass(config), baseWithoutTank + 0.45 + 7, 1e-9);
     const replacement = store.setAgriculturalModule('tank-vega-5l');

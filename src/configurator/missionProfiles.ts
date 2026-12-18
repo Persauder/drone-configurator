@@ -27,7 +27,7 @@ export const MISSION_PROFILES: readonly MissionProfile[] = [
     optionalElectronicsIds: [
       'electronics-camera', 'electronics-multispectral-camera', 'electronics-gimbal', 'electronics-lidar',
     ],
-    highlights: ['VEGA Quad / Hexa', '3 kg payload class', 'Low-profile agricultural frame'],
+    highlights: ['VEGA Quad / Hexa', 'Quad 5 kg / Hexa 15 kg payload (provisional)', 'Low-profile agricultural frame'],
   },
   {
     id: 'professional',
@@ -47,7 +47,7 @@ export const MISSION_PROFILES: readonly MissionProfile[] = [
     description: 'Configure the VEGA medium airframe for payload transport builds.',
     frameIds: ['frame-aster-680'],
     optionalElectronicsIds: ['electronics-camera'],
-    highlights: ['VEGA Quad / Hexa', '3 kg payload class', 'Medium-lift architecture'],
+    highlights: ['VEGA Quad / Hexa', 'Quad 5 kg / Hexa 15 kg payload (provisional)', 'Medium-lift architecture'],
   },
   {
     id: 'custom',

@@ -84,7 +84,7 @@ export interface Battery extends DroneComponent {
     maxContinuousCurrent: number;
 }
 
-export type AgriculturalModuleFamily = 'liquid-tank';
+export type AgriculturalModuleFamily = 'liquid-tank' | 'equipment';
 
 /**
  * Optional modular agricultural payload mounted in the VEGA underbody cradle.
@@ -99,6 +99,14 @@ export interface AgriculturalModule extends Omit<DroneComponent, 'weightKg'> {
     emptyMassKg?: number;
     /** True when emptyMassKg is a simulation assumption, not manufacturer data. */
     massEstimated?: boolean;
+    /**
+     * Optional average electrical power draw in watts for future powered
+     * agricultural equipment. Existing passive liquid tanks omit this field;
+     * future equipment records must provide a valid value to be accounted.
+     */
+    averagePowerW?: number;
+    /** True when averagePowerW is a simulation assumption, not manufacturer data. */
+    powerEstimated?: boolean;
     /** Runtime GLB mapping for the independent tank model. */
     modelPath?: string;
     /** Strict simulator product-selection compatibility metadata. */

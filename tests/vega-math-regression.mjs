@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 const modules = ['configurator/calculator', 'configurator/validator',
   'configurator/configurationStore', 'configurator/configurationStatus',
   'configurator/payloadMode', 'configurator/configuration', 'configurator/propellerCompatibility',
-  'configurator/escCompatibility', 'configurator/batteryCompatibility',
+  'configurator/escCompatibility', 'configurator/batteryCompatibility', 'configurator/frameLayoutProfiles',
   'data/motors', 'data/agriculturalModules'];
 const bundle = await build({
   stdin: { contents: modules.map(s => "export * from './src/" + s + "';").join('\n'),
@@ -32,16 +32,17 @@ const coax = api.VEGA_COAXIAL_MOTOR_ID;
 test('Quad standard configuration keeps unchanged baseline numerical results',()=>{
   const c = make({ms:false});
   const model = api.buildPayloadControlModel(c);
-  assert.equal(model.frameLoadPercent.toFixed(1),'166.7');
+  assert.equal(model.frameLoadPercent.toFixed(1),'100.0');
   assert.equal(model.fillPercent,100);
-  assert.equal(api.calculateTotalMass(c).toFixed(3),'11.253');
+  assert.equal(api.calculateTotalMass(c).toFixed(3),'11.553');
   const {status,summary,massAccounting} = api.getDisplayResults(c);
   assert.deepEqual(massAccounting.missing,[]);
   assert.ok(massAccounting.estimated.includes('Propeller'));
-  assert.ok(summary.thrustToWeight > 1.59 && summary.thrustToWeight < 1.60);
+  assert.ok(summary.thrustToWeight > 1.55 && summary.thrustToWeight < 1.56);
   assert.equal(summary.estimatedFlightTimeMinutes,undefined);
   assert.deepEqual(status.messages.filter(m=>m.level==='error').map(m=>m.code).sort(),
-    ['frame-payload-exceeded','frame-mtow-exceeded','battery-voltage-too-high','esc-continuous-current-too-low'].sort());
+    ['battery-voltage-too-high','esc-continuous-current-too-low'].sort());
+  assert.ok(status.messages.some(m=>m.code==='thrust-reserve-moderate'));
   assert.equal(codes(c).includes('calculation-data-missing'),false);
 });
 test('Quad with reference-estimate Multispectral Camera adds mass and power once without missing-data suppression',()=>{
@@ -51,7 +52,7 @@ test('Quad with reference-estimate Multispectral Camera adds mass and power once
   const multispectralMass=api.calculateTotalMass(multispectral);
   assert.ok(Math.abs(multispectralMass-standardMass-0.050)<1e-9,
     'Multispectral Camera reference-estimate mass is counted exactly once');
-  assert.equal(multispectralMass.toFixed(3),'11.303');
+  assert.equal(multispectralMass.toFixed(3),'11.603');
   const standardPower=api.calculateCurrentAndPower(standard);
   const multispectralPower=api.calculateCurrentAndPower(multispectral);
   assert.ok(Math.abs(standardPower.electronicsPowerW-11.3)<1e-9);
@@ -85,24 +86,39 @@ test('Known lower bound on motor current retains a definite battery error',()=>{
 });
 test('Coaxial overload is invalid, concept warning remains, no invented performance',()=>{
   for(const arms of [4,6]){
-    const c=make({arms,motor:coax});
-    assert.equal(api.getConfigurationStatus(c).state,'invalid');
-    assert.ok(codes(c).includes('frame-payload-exceeded'));
+    const tank=arms===6?'tank-vega-15l':'tank-vega-5l';
+    const capacity=arms===6?15:5;
+    const c=make({arms,motor:coax,tank,payload:capacity,ms:false});
+    assert.equal(api.getConfigurationStatus(c).state,'warning',
+      'full tank at the recalibrated frame limit is a concept warning, not a frame overload');
+    assert.ok(!codes(c).includes('frame-payload-exceeded'));
     assert.ok(codes(c).includes('coaxial-concept-unavailable'));
-    assert.ok(codes({...c,payloadKg:5.1}).includes('tank-capacity-exceeded'));
+    const over={...c,payloadKg:capacity+0.1};
+    assert.ok(codes(over).includes('tank-capacity-exceeded'));
+    assert.ok(codes(over).includes('frame-payload-exceeded'));
+    assert.equal(api.getConfigurationStatus(over).state,'invalid');
     assert.equal(api.getConfigurationStatus({...c,payloadKg:3}).state,'warning');
     assert.equal(api.calculateTotalMass(c),undefined);
     assert.equal(api.calculateEstimatedFlightTimeMinutes(c),undefined);
   }
 });
-test('Payload within 3 kg can still exceed MTOW, invalid estimate hidden in both views',()=>{
+test('Payload within frame rating can still exceed MTOW, invalid estimate hidden in both views',()=>{
   const c=make({payload:1.3,ms:false});
-  assert.equal(api.buildPayloadControlModel(c).frameLoadPercent.toFixed(1),'43.3');
-  assert.ok(codes(c).includes('frame-mtow-exceeded'));
+  assert.equal(api.buildPayloadControlModel(c).frameLoadPercent.toFixed(1),'26.0');
   assert.ok(!codes(c).includes('frame-payload-exceeded'));
-  assert.equal(api.getDisplayResults(c).summary.estimatedFlightTimeMinutes,undefined);
-  assert.ok(!codes({...c,payloadKg:1.247}).includes('frame-mtow-exceeded'));
-  assert.ok(codes({...c,payloadKg:1.248}).includes('frame-mtow-exceeded'));
+  assert.ok(!codes(c).includes('frame-mtow-exceeded'));
+
+  // 12S B12 pairing: M5010/V300/V70/B12 dry mass 8.563 kg leaves 3.437 kg of the 12 kg MTOW.
+  const heavy=make({ms:false,motor:'motor-m5010',prop:'propeller-vega-v300',esc:'esc-v70',
+    battery:'battery-b12-16000',payload:3.437});
+  assert.equal(api.calculateTotalMass(heavy).toFixed(3),'12.000');
+  assert.ok(!codes(heavy).includes('frame-mtow-exceeded'),'payload equality at MTOW accepted');
+  assert.ok(!codes(heavy).includes('frame-payload-exceeded'));
+  assert.equal(typeof api.getDisplayResults(heavy).summary.estimatedFlightTimeMinutes,'number');
+  const over={...heavy,payloadKg:3.438};
+  assert.ok(codes(over).includes('frame-mtow-exceeded'));
+  assert.ok(!codes(over).includes('frame-payload-exceeded'),'overload is MTOW-only, inside the 5 kg frame payload rating');
+  assert.equal(api.getDisplayResults(over).summary.estimatedFlightTimeMinutes,undefined);
 });
 test('Unknown empty mass blocks mass-dependent estimates, preserves the known subtotal',()=>{
   const c=make({ms:false,payload:0});
@@ -122,15 +138,29 @@ test('Full tanks across the supplied VEGA catalogue: no lost frame error or fals
   for(const battery of api.VEGA_BATTERY_FAMILY_IDS)
   for(const ms of [false,true]){
     const c=make({arms,motor,prop,esc,battery,tank:tank.id,ms,payload:tank.capacityL});
+    const validation=api.validateConfiguration(c);
     const {status,summary}=api.getDisplayResults(c);
-    assert.equal(status.state,'invalid');
-    assert.ok(codes(c).includes('frame-payload-exceeded'));
-    assert.equal(summary.estimatedFlightTimeMinutes,undefined);
+    const expectedState=validation.some(m=>m.level==='error')?'invalid'
+      :validation.some(m=>m.level==='warning')?'warning':'valid';
+    assert.equal(status.state,expectedState);
+    assert.ok(!validation.some(m=>m.code==='frame-payload-exceeded'),
+      'full tank capacity never exceeds the recalibrated frame payload rating');
+    if(expectedState==='invalid'){
+      assert.equal(summary.estimatedFlightTimeMinutes,undefined);
+    } else if(!c.motor.coaxial){
+      assert.equal(typeof summary.estimatedFlightTimeMinutes,'number');
+    }
     const empty={...c,payloadKg:0};
     if(!c.motor.coaxial){
-      assert.ok(codes(c).includes('frame-mtow-exceeded'));
-      assert.ok(Math.abs(api.calculateTotalMass(c)-api.calculateTotalMass(empty)-tank.capacityL)<1e-8);
-      if(ms) assert.equal(codes(empty).includes('calculation-data-missing'),false);
+      const fullMass=api.calculateTotalMass(c);
+      const emptyMass=api.calculateTotalMass(empty);
+      assert.ok(Math.abs(fullMass-emptyMass-tank.capacityL)<1e-8);
+      const frameSpec=api.resolveFrameSpecificationForConfiguration(c);
+      assert.ok(frameSpec);
+      assert.equal(validation.some(m=>m.code==='frame-mtow-exceeded'),
+        fullMass>frameSpec.maxTakeoffWeightKg+1e-9,
+        'MTOW status follows the recalibrated hexa/quad limit');
+      if(ms) assert.equal(validation.some(m=>m.code==='calculation-data-missing'),false);
     }
     if(ms){
       const standard=make({arms,motor,prop,esc,battery,tank:tank.id,ms:false,payload:0});

@@ -68,11 +68,16 @@ export function getMassAccountingStatus(
     check(component.name, component.weightKg);
   }
   if (configuration.agriculturalModule) {
+    const module = configuration.agriculturalModule;
     check(
-      `${configuration.agriculturalModule.name} empty mass`,
-      configuration.agriculturalModule.emptyMassKg,
-      configuration.agriculturalModule.massEstimated === true,
+      module.family === 'liquid-tank' ? `${module.name} empty mass` : `${module.name} mass`,
+      module.emptyMassKg,
+      module.massEstimated === true,
     );
+    if (module.averagePowerW !== undefined && isValidPowerInput(module.averagePowerW)
+      && module.powerEstimated === true) {
+      estimated.push(`${module.name} power`);
+    }
   }
   if (propulsionProfile.armCount === undefined && configuration.motor) {
     // Motor count is unknown without a resolved arm/rotor layout; mass is incomplete.
@@ -93,6 +98,12 @@ export interface CurrentPowerCalculations {
   motorMaxCurrent?: number;
   electronicsPowerW?: number;
   electronicsCurrent?: number;
+  /** Optional average power draw of a future powered agricultural module. */
+  agriculturalModulePowerW?: number;
+  /** Combined electronics + agricultural-module average power draw. */
+  auxiliaryPowerW?: number;
+  /** Combined auxiliary current at nominal battery voltage. */
+  auxiliaryCurrent?: number;
   totalAverageCurrent?: number;
   totalMaxCurrent?: number;
   averagePowerW?: number;
@@ -150,17 +161,70 @@ export function calculateKnownElectronicsPowerW(
   );
 }
 
-export function missingPowerComponents(configuration: DroneConfiguration): string[] {
+/**
+ * Known agricultural-module mass (0 when no module is installed; undefined
+ * when a module is installed with missing/invalid mass data). Reusable for
+ * future agricultural equipment as well as existing liquid tanks.
+ */
+export function calculateAgriculturalModuleMassKg(
+  configuration: DroneConfiguration,
+): number | undefined {
+  const module = configuration.agriculturalModule;
+  if (!module) return 0;
+  return isValidMassInput(module.emptyMassKg) ? module.emptyMassKg : undefined;
+}
+
+/**
+ * Average power draw for an agricultural module. Existing passive liquid tanks
+ * omit averagePowerW and retain their prior 0 W auxiliary-power behaviour.
+ * Future powered equipment must provide a valid non-negative averagePowerW;
+ * missing or invalid equipment power returns undefined rather than inventing 0.
+ */
+export function calculateAgriculturalModulePowerW(
+  configuration: DroneConfiguration,
+): number | undefined {
+  const module = configuration.agriculturalModule;
+  if (!module) return 0;
+  if (module.averagePowerW !== undefined) {
+    return isValidPowerInput(module.averagePowerW) ? module.averagePowerW : undefined;
+  }
+  return module.family === 'liquid-tank' ? 0 : undefined;
+}
+
+function missingElectronicsPowerComponents(configuration: DroneConfiguration): string[] {
   return configuration.electronics.filter(({ averagePowerW: watts }) =>
     !isValidPowerInput(watts)).map(item => item.name);
+}
+
+export function missingPowerComponents(configuration: DroneConfiguration): string[] {
+  const missing = missingElectronicsPowerComponents(configuration);
+  const module = configuration.agriculturalModule;
+  if (module && calculateAgriculturalModulePowerW(configuration) === undefined) {
+    missing.push(module.name);
+  }
+  return missing;
 }
 
 export function calculateElectronicsPowerW(
   configuration: DroneConfiguration,
 ): number | undefined {
-  if (missingPowerComponents(configuration).length) return undefined;
+  if (missingElectronicsPowerComponents(configuration).length) return undefined;
   const watts = calculateKnownElectronicsPowerW(configuration.electronics);
   return Number.isFinite(watts) ? watts : undefined;
+}
+
+/**
+ * Combined non-propulsion auxiliary power (electronics + optional agricultural
+ * equipment). Undefined when either required power input is missing/invalid.
+ */
+export function calculateAuxiliaryPowerW(
+  configuration: DroneConfiguration,
+): number | undefined {
+  const electronicsPowerW = calculateElectronicsPowerW(configuration);
+  const modulePowerW = calculateAgriculturalModulePowerW(configuration);
+  if (electronicsPowerW === undefined || modulePowerW === undefined) return undefined;
+  const total = electronicsPowerW + modulePowerW;
+  return Number.isFinite(total) ? total : undefined;
 }
 
 export function calculateTotalMass(
@@ -192,7 +256,7 @@ export function calculateTotalMass(
     )
     + electronicsMass
     + validNonNegative(configuration.battery?.weightKg)
-    + validMass(configuration.agriculturalModule?.emptyMassKg)
+    + validMass(calculateAgriculturalModuleMassKg(configuration))
     + validNonNegative(configuration.payloadKg);
 
   return Number.isFinite(totalMass) ? totalMass : 0;
@@ -271,6 +335,9 @@ export function calculateCurrentAndPower(
       motorMaxCurrent: undefined,
       electronicsPowerW: undefined,
       electronicsCurrent: undefined,
+      agriculturalModulePowerW: undefined,
+      auxiliaryPowerW: undefined,
+      auxiliaryCurrent: undefined,
       totalAverageCurrent: undefined,
       totalMaxCurrent: undefined,
       averagePowerW: undefined,
@@ -280,6 +347,8 @@ export function calculateCurrentAndPower(
   const motor = configuration.motor;
   const battery = configuration.battery;
   const electronicsPowerW = calculateElectronicsPowerW(configuration);
+  const agriculturalModulePowerW = calculateAgriculturalModulePowerW(configuration);
+  const auxiliaryPowerW = calculateAuxiliaryPowerW(configuration);
 
   const motorAverageCurrent = motor && rotorCount
     ? validNonNegative(motor.averageCurrent) * rotorCount
@@ -293,13 +362,16 @@ export function calculateCurrentAndPower(
   const electronicsCurrent = hasValidBatteryVoltage && electronicsPowerW !== undefined
     ? electronicsPowerW / battery.voltage
     : undefined;
+  const auxiliaryCurrent = hasValidBatteryVoltage && auxiliaryPowerW !== undefined
+    ? auxiliaryPowerW / battery.voltage
+    : undefined;
   const totalAverageCurrent = motorAverageCurrent !== undefined
-    && electronicsCurrent !== undefined
-    ? motorAverageCurrent + electronicsCurrent
+    && auxiliaryCurrent !== undefined
+    ? motorAverageCurrent + auxiliaryCurrent
     : undefined;
   const totalMaxCurrent = motorMaxCurrent !== undefined
-    && electronicsCurrent !== undefined
-    ? motorMaxCurrent + electronicsCurrent
+    && auxiliaryCurrent !== undefined
+    ? motorMaxCurrent + auxiliaryCurrent
     : undefined;
   const averagePowerW = totalAverageCurrent !== undefined && hasValidBatteryVoltage
     ? battery.voltage * totalAverageCurrent
@@ -310,6 +382,9 @@ export function calculateCurrentAndPower(
     motorMaxCurrent,
     electronicsPowerW,
     electronicsCurrent,
+    agriculturalModulePowerW,
+    auxiliaryPowerW,
+    auxiliaryCurrent,
     totalAverageCurrent,
     totalMaxCurrent,
     averagePowerW,
@@ -361,9 +436,9 @@ export function calculateEstimatedHoverPowerW(
   // Approximate rotorcraft model, not a motor/propeller simulation.
   const propulsionPowerFraction = Math.pow(hoverThrustFraction, 1.5);
   const estimatedPropulsionPowerW = maxPropulsionPowerW * propulsionPowerFraction;
-  const electronicsPowerW = calculateElectronicsPowerW(configuration);
-  if (electronicsPowerW === undefined) return undefined;
-  const estimatedHoverPowerW = estimatedPropulsionPowerW + electronicsPowerW;
+  const auxiliaryPowerW = calculateAuxiliaryPowerW(configuration);
+  if (auxiliaryPowerW === undefined) return undefined;
+  const estimatedHoverPowerW = estimatedPropulsionPowerW + auxiliaryPowerW;
 
   return Number.isFinite(estimatedHoverPowerW) && estimatedHoverPowerW > 0
     ? estimatedHoverPowerW

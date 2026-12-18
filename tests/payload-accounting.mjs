@@ -255,11 +255,20 @@ test('limiting factors cover frame limit, MTOW, equal limits, tank capacity and 
   assert.equal(aster.limitingFactorExplanation, 'Limited by frame payload rating.');
 
   const vega = api.calculatePayloadAccounting(safeVega());
-  assertClose(vega.dryMassKg, 4.833);
-  assertClose(vega.mtowPayloadBudgetKg, 2.667);
-  assertClose(vega.availablePayloadKg, 2.667);
-  assert.deepEqual(vega.limitingFactors, ['maximum-takeoff-mass']);
-  assert.equal(vega.limitingFactorExplanation, 'Limited by maximum takeoff mass.');
+  assertClose(vega.dryMassKg, 5.133);
+  assertClose(vega.mtowPayloadBudgetKg, 6.867);
+  assertClose(vega.availablePayloadKg, 5);
+  assert.deepEqual(vega.limitingFactors, ['frame-payload-limit']);
+  assert.equal(vega.limitingFactorExplanation, 'Limited by frame payload rating.');
+
+  const mtowLimitedVega = api.calculatePayloadAccounting(safeVega({
+    battery: byId(api.batteries, 'battery-b12-16000'),
+  }));
+  assertClose(mtowLimitedVega.dryMassKg, 7.683);
+  assertClose(mtowLimitedVega.mtowPayloadBudgetKg, 4.317);
+  assertClose(mtowLimitedVega.availablePayloadKg, 4.317);
+  assert.deepEqual(mtowLimitedVega.limitingFactors, ['maximum-takeoff-mass']);
+  assert.equal(mtowLimitedVega.limitingFactorExplanation, 'Limited by maximum takeoff mass.');
 
   const equalOptions = profileOverrideOptions({}, 'frame-aster-450', 4, {
     maxPayloadKg: 1,
@@ -377,8 +386,9 @@ test('agricultural tank replacement preserves capacity, water conversion and mas
     payloadKg: 1,
   });
   const withoutTank = api.calculatePayloadAccounting(base);
-  assertClose(withoutTank.dryMassKg, 1.51 + 0.17 * 6 + 0.155 * 6 + 0.04 * 6 + 1.35 + 0.223);
-  assertClose(withoutTank.availablePayloadKg, 7.5 - withoutTank.dryMassKg);
+  assertClose(withoutTank.dryMassKg, 1.95 + 0.17 * 6 + 0.155 * 6 + 0.04 * 6 + 1.35 + 0.223);
+  assertClose(withoutTank.availablePayloadKg, 15);
+  assert.deepEqual(withoutTank.limitingFactors, ['frame-payload-limit']);
 
   const results = {};
   for (const [name, tank] of [['5L', tank5], ['10L', tank10], ['15L', tank15]]) {
@@ -392,14 +402,19 @@ test('agricultural tank replacement preserves capacity, water conversion and mas
     assertClose(accounting.currentFillPercent, (1 / tank.capacityL) * 100);
     assertClose(accounting.maximumFillByMassL,
       Math.min(tank.capacityL, accounting.availablePayloadKg));
-    assertClose(accounting.maximumFillByMassPercent,
-      (accounting.maximumFillByMassL / tank.capacityL) * 100);
+    assertClose(accounting.maximumFillByMassL, tank.capacityL,
+      `${name}: available payload 15 kg covers the full tank capacity`);
+    assertClose(accounting.maximumFillByMassPercent, 100);
     assertClose(accounting.remainingPayloadKg, accounting.availablePayloadKg - 1);
     assert.equal(accounting.tank.waterKgPerLitre, api.WATER_KG_PER_LITRE);
-    assert.deepEqual(accounting.limitingFactors, ['maximum-takeoff-mass']);
+    assert.deepEqual(accounting.limitingFactors, ['frame-payload-limit', 'tank-capacity']);
   }
-  assert.ok(results['5L'].availablePayloadKg > results['10L'].availablePayloadKg);
-  assert.ok(results['10L'].availablePayloadKg > results['15L'].availablePayloadKg);
+  assert.equal(results['5L'].availablePayloadKg, 15);
+  assert.equal(results['10L'].availablePayloadKg, 15);
+  assert.equal(results['15L'].availablePayloadKg, 15);
+  assert.equal(results['5L'].maximumFillByMassL, 5);
+  assert.equal(results['10L'].maximumFillByMassL, 10);
+  assert.equal(results['15L'].maximumFillByMassL, 15);
   assert.ok(results['5L'].currentFillPercent > results['10L'].currentFillPercent);
   assert.ok(results['10L'].currentFillPercent > results['15L'].currentFillPercent);
 
@@ -409,8 +424,16 @@ test('agricultural tank replacement preserves capacity, water conversion and mas
   });
   assertClose(overloadedTank.currentLiquidVolumeL, 6);
   assertClose(overloadedTank.currentFillPercent, 120);
-  assert.equal(overloadedTank.overloaded, true);
+  assert.equal(overloadedTank.overloaded, false,
+    '6 kg remains inside the recalibrated 15 kg Hexa mass budget even though it exceeds the 5 L tank');
   assert.ok(overloadedTank.limitingFactors.includes('tank-capacity'));
+  const massOverloadedTank = api.calculatePayloadAccounting({
+    ...base, agriculturalModule: tank5, payloadKg: 16,
+  });
+  assertClose(massOverloadedTank.payloadExcessKg, 1);
+  assert.equal(massOverloadedTank.overloaded, true);
+  assert.ok(massOverloadedTank.limitingFactors.includes('frame-payload-limit'));
+  assert.ok(massOverloadedTank.limitingFactors.includes('tank-capacity'));
 
   // Existing tank availability rules remain unchanged.
   assert.deepEqual(api.getCompatibleAgriculturalModules({
@@ -499,13 +522,13 @@ test('missing mass data, incomplete configuration, estimated data and coaxial co
   const coaxial = api.calculatePayloadAccounting(coaxialConfig);
   assert.equal(coaxial.conceptual, true);
   assert.equal(coaxial.massComplete, false);
-  assertClose(coaxial.framePayloadLimitKg, 3);
-  assertClose(coaxial.maximumTakeoffMassKg, 7.5);
+  assertClose(coaxial.framePayloadLimitKg, 5);
+  assertClose(coaxial.maximumTakeoffMassKg, 12);
   assertClose(coaxial.tankCapacityL, 5);
   assertClose(coaxial.currentLiquidVolumeL, 1.5);
   assertClose(coaxial.liquidMassKg, 1.5);
   assertClose(coaxial.currentFillPercent, 30);
-  assertClose(coaxial.framePayloadUsagePercent, 50);
+  assertClose(coaxial.framePayloadUsagePercent, 30);
   assert.equal(coaxial.maximumFillByMassL, undefined);
   assert.equal(coaxial.maximumFillByMassPercent, undefined);
   assert.equal(coaxial.dryMassKg, undefined);
@@ -527,9 +550,9 @@ test('missing mass data, incomplete configuration, estimated data and coaxial co
 test('component, battery, electronics and arm-count changes update dry mass and available payload', () => {
   const base = safeVega({ payloadKg: 1 });
   const baseline = api.calculatePayloadAccounting(base);
-  assertClose(baseline.dryMassKg, 4.833);
-  assertClose(baseline.availablePayloadKg, 2.667);
-  assertClose(baseline.remainingPayloadKg, 1.667);
+  assertClose(baseline.dryMassKg, 5.133);
+  assertClose(baseline.availablePayloadKg, 5);
+  assertClose(baseline.remainingPayloadKg, 4);
 
   const payloadOnly = api.calculatePayloadAccounting({ ...base, payloadKg: 2 });
   assertClose(payloadOnly.dryMassKg, baseline.dryMassKg);
@@ -540,34 +563,36 @@ test('component, battery, electronics and arm-count changes update dry mass and 
     ...base, battery: byId(api.batteries, 'battery-b8-12000'),
   });
   assertClose(heavierBattery.dryMassKg, baseline.dryMassKg + 0.7);
-  assertClose(heavierBattery.availablePayloadKg, baseline.availablePayloadKg - 0.7);
+  assertClose(heavierBattery.availablePayloadKg, baseline.availablePayloadKg,
+    1e-12, 'available payload remains frame-limited at 5 kg');
   const lighterMotor = api.calculatePayloadAccounting({
     ...base, motor: byId(api.motors, 'motor-m3508'),
   });
   assertClose(lighterMotor.dryMassKg, baseline.dryMassKg - (0.26 - 0.17) * 4);
-  assertClose(lighterMotor.availablePayloadKg,
-    Math.min(3, baseline.availablePayloadKg + (0.26 - 0.17) * 4));
+  assertClose(lighterMotor.availablePayloadKg, 5);
   assert.ok(lighterMotor.limitingFactors.includes('frame-payload-limit'));
   const lighterProp = api.calculatePayloadAccounting({
     ...base, propeller: byId(api.propellers, 'propeller-vega-v240'),
   });
-  assertClose(lighterProp.availablePayloadKg,
-    baseline.availablePayloadKg + (0.2 - 0.155) * 4);
+  assertClose(lighterProp.dryMassKg, baseline.dryMassKg - (0.2 - 0.155) * 4);
+  assertClose(lighterProp.availablePayloadKg, baseline.availablePayloadKg);
   const lighterEsc = api.calculatePayloadAccounting({
     ...base, esc: byId(api.escs, 'esc-v40'),
   });
-  assertClose(lighterEsc.availablePayloadKg,
-    baseline.availablePayloadKg + (0.055 - 0.04) * 4);
+  assertClose(lighterEsc.dryMassKg, baseline.dryMassKg - (0.055 - 0.04) * 4);
+  assertClose(lighterEsc.availablePayloadKg, baseline.availablePayloadKg);
   const withSensor = api.calculatePayloadAccounting({
     ...base, electronics: [...required, camera, multispectral],
   });
   assertClose(withSensor.dryMassKg, baseline.dryMassKg + 0.05);
-  assertClose(withSensor.availablePayloadKg, baseline.availablePayloadKg - 0.05);
+  assertClose(withSensor.availablePayloadKg, baseline.availablePayloadKg,
+    1e-12, 'frame-limited available payload remains 5 kg');
   assertClose(withSensor.currentPayloadKg, 1, 'component changes preserve current payload');
 
   const hexa = api.calculatePayloadAccounting({ ...base, rotorCount: 6 });
   assert.ok(hexa.dryMassKg > baseline.dryMassKg);
-  assert.ok(hexa.availablePayloadKg < baseline.availablePayloadKg);
+  assert.equal(hexa.availablePayloadKg, 15);
+  assert.deepEqual(hexa.limitingFactors, ['frame-payload-limit']);
 
   const guardedAster = api.calculatePayloadAccounting(safeAster({
     propeller: byId(api.propellers, 'propeller-p9045-guarded'),
@@ -577,7 +602,8 @@ test('component, battery, electronics and arm-count changes update dry mass and 
 
   const tankAccounting = api.calculatePayloadAccounting({ ...base, agriculturalModule: tank5 });
   assertClose(tankAccounting.dryMassKg, baseline.dryMassKg + tank5.emptyMassKg);
-  assertClose(tankAccounting.availablePayloadKg, baseline.availablePayloadKg - tank5.emptyMassKg);
+  assertClose(tankAccounting.availablePayloadKg, baseline.availablePayloadKg);
+  assert.ok(tankAccounting.limitingFactors.includes('tank-capacity'));
 });
 
 test('floating-point boundaries, zero denominators and invalid numeric inputs are safe', () => {
@@ -719,7 +745,7 @@ test('extended 3240 VEGA matrix preserves validation totals and exposes payload 
                   assertClose(accounting.currentPayloadKg, payloadKg);
                   assertClose(accounting.liquidMassKg, payloadKg);
                   assertClose(accounting.dryMassKg + payloadKg, api.calculateTotalMass(config), 1e-7);
-                  assertClose(accounting.mtowMarginKg, 7.5 - api.calculateTotalMass(config), 1e-7);
+                  assertClose(accounting.mtowMarginKg, accounting.maximumTakeoffMassKg - api.calculateTotalMass(config), 1e-7);
                   assertClose(accounting.maximumFillByMassL,
                     Math.min(tank.capacityL, accounting.availablePayloadKg / api.WATER_KG_PER_LITRE),
                     1e-9);
@@ -734,5 +760,5 @@ test('extended 3240 VEGA matrix preserves validation totals and exposes payload 
     }
   }
   assert.equal(rows, 3240);
-  assert.deepEqual(states, { valid: 217, warning: 35, invalid: 2988, incomplete: 0 });
+  assert.deepEqual(states, { valid: 548, warning: 395, invalid: 2297, incomplete: 0 });
 });

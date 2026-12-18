@@ -277,30 +277,42 @@ test('fully valid range, exact frame limit boundary and zone continuity', () => 
 });
 
 test('MTOW-limited range, exact MTOW tolerance and marker between selectable steps', () => {
-  const vega = safeVega();
+  const vega = safeVega({
+    motor: byId(api.motors, 'motor-m5010'),
+    propeller: byId(api.propellers, 'propeller-vega-v300'),
+    esc: byId(api.escs, 'esc-v70'),
+    battery: byId(api.batteries, 'battery-b12-16000'),
+  });
   const zones = api.calculatePayloadZones(vega);
   assert.equal(zones.mode, 'standard');
-  assertClose(zones.sliderMax, 3);
-  assert.equal(zones.segments.length, 2);
+  assertClose(zones.sliderMin, 0);
+  assertClose(zones.sliderMax, 5);
+  assert.equal(zones.segments.length, 3);
   assert.equal(zones.segments[0].state, 'valid');
-  assert.equal(zones.segments[1].state, 'invalid');
-  assert.ok(zones.segments[1].validationCodes.includes('frame-mtow-exceeded'));
+  assert.equal(zones.segments[1].state, 'warning');
+  assert.equal(zones.segments[2].state, 'invalid');
+  assert.ok(zones.segments[2].validationCodes.includes('frame-mtow-exceeded'));
   assertClose(zones.segments[0].start, 0);
-  assertClose(zones.segments[0].end, 2.7);
-  assertClose(zones.segments[1].start, 2.7);
-  assertClose(zones.segments[1].end, 3);
+  assertClose(zones.segments[0].end, 3);
+  assertClose(zones.segments[1].start, 3);
+  assertClose(zones.segments[1].end, 3.8);
+  assertClose(zones.segments[2].start, 3.8);
+  assertClose(zones.segments[2].end, 5);
   assertZoneContinuity(zones);
   assertSamplesMatchDirectValidation(zones, vega);
 
   assert.ok(zones.massLimitMarker);
-  assertClose(zones.massLimitMarker.value, 2.667);
-  assertClose(zones.massLimitMarker.positionPercent, (2.667 / 3) * 100);
-  assert.notEqual(zones.massLimitMarker.value, 2.7, 'marker must not be snapped to slider steps');
-  assert.match(zones.massLimitMarker.label, /Mass limit: 2\.67 kg/);
+  assertClose(zones.massLimitMarker.value, 3.717);
+  assertClose(zones.massLimitMarker.positionPercent, (3.717 / 5) * 100);
+  assert.notEqual(zones.massLimitMarker.value, 3.7, 'marker must not be snapped to slider steps');
+  assert.match(zones.massLimitMarker.label, /Mass limit: 3\.72 kg/);
   assert.match(zones.massLimitMarker.tooltip, /maximum takeoff mass/i);
   assert.equal(zones.massLimitMarker.limitingFactor, 'maximum-takeoff-mass');
   assert.equal(zones.currentState, 'valid');
-  assert.equal(api.calculatePayloadZones({ ...vega, payloadKg: 2.7 }).currentState, 'invalid');
+  assert.equal(api.calculatePayloadZones({ ...vega, payloadKg: 2.9 }).currentState, 'valid');
+  assert.equal(api.calculatePayloadZones({ ...vega, payloadKg: 3 }).currentState, 'warning');
+  assert.equal(api.calculatePayloadZones({ ...vega, payloadKg: 3.7 }).currentState, 'warning');
+  assert.equal(api.calculatePayloadZones({ ...vega, payloadKg: 3.8 }).currentState, 'invalid');
 
   // Exact MTOW boundary with a synthetic request-local override and tolerance check.
   const exactMtowOptions = profileOverrideOptions('frame-aster-450', 4, {
@@ -486,14 +498,22 @@ test('conceptual coaxial zones are grey except confirmed frame-limit violations'
   assert.equal(zones.limitingFactors.includes('conceptual-propulsion'), true);
   assert.equal(zones.segments.some((segment) => segment.state === 'valid'), false);
   assert.equal(zones.segments.some((segment) => segment.state === 'warning'), false);
-  assert.equal(zones.segments.some((segment) => segment.state === 'unknown'), true);
-  assert.ok(zones.segments.some((segment) =>
+  assert.equal(zones.segments.every((segment) => segment.state === 'unknown'), true,
+    'within the recalibrated 5 L Quad range no frame limit is confirmed violated');
+  // A request-local frame limit below the tank capacity confirms red still overrides grey.
+  const restrictedOptions = profileOverrideOptions('frame-aster-680', 4, { maxPayloadKg: 3 });
+  const restrictedZones = api.calculatePayloadZones(coaxial, restrictedOptions);
+  assert.ok(restrictedZones.segments.some((segment) =>
     segment.state === 'invalid' && segment.validationCodes.includes('frame-payload-exceeded')));
+  assert.ok(restrictedZones.segments.some((segment) => segment.state === 'unknown'));
+  assertZoneContinuity(restrictedZones);
+  assertSamplesMatchDirectValidation(restrictedZones, coaxial, restrictedOptions);
   assert.equal(zones.currentState, 'unknown');
   assertClose(zones.currentSelection, 1.25);
   assert.deepEqual(zones.quickFillValues, [0, 1.25, 2.5, 3.75, 5]);
   assert.equal(api.calculatePayloadZones({ ...coaxial, payloadKg: 3 }).currentState, 'unknown');
-  assert.equal(api.calculatePayloadZones({ ...coaxial, payloadKg: 3.05 }).currentState, 'invalid');
+  assert.equal(api.calculatePayloadZones({ ...coaxial, payloadKg: 5 }).currentState, 'unknown');
+  assert.equal(api.calculatePayloadZones({ ...coaxial, payloadKg: 5.05 }).currentState, 'invalid');
   assertZoneContinuity(zones);
   assertSamplesMatchDirectValidation(zones, coaxial);
 });
@@ -562,7 +582,8 @@ test('cache reuses zone maps across payload-only updates and invalidates on comp
     battery: byId(api.batteries, 'battery-b8-12000'),
   });
   assert.notEqual(batteryChanged.segments, first.segments);
-  assert.ok(batteryChanged.massLimitMarker.value < first.massLimitMarker.value);
+  assertClose(first.massLimitMarker.value, 5, 1e-9,
+    'Quad available payload is frame-limited at 5 kg for the light B6 build');
   const afterBattery = api.getPayloadZoneCacheStats();
   assert.equal(afterBattery.misses, 2);
 
@@ -570,7 +591,9 @@ test('cache reuses zone maps across payload-only updates and invalidates on comp
     ...frozenBase,
     electronics: [...required, camera, byId(api.electronics, 'electronics-multispectral-camera')],
   });
-  assert.ok(electronicsChanged.massLimitMarker.value < first.massLimitMarker.value);
+  assert.notEqual(electronicsChanged.segments, first.segments,
+    'added multispectral mass shifts thrust-reserve segment boundaries');
+  assert.equal(api.getPayloadZoneCacheStats().misses, 3);
   const frameChanged = api.calculatePayloadZones({
     ...frozenBase,
     frame: frame450,

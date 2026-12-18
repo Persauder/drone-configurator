@@ -213,8 +213,9 @@ test('contextual catalogue filters by mission and exposes only existing specific
   assert.deepEqual(frameCategory.options.map((option) => option.id),
     ['frame-aster-450', 'frame-aster-680']);
   const frameSpec = frameCategory.options.find((option) => option.id === 'frame-aster-680').specs;
-  assert.ok(frameSpec.some((row) => row.label === 'Mass' && row.value === '1.20 / 1.51 kg (provisional)'));
-  assert.ok(frameSpec.some((row) => row.label === 'Max payload' && row.value === '3 kg (provisional)'));
+  assert.ok(frameSpec.some((row) => row.label === 'Mass' && row.value === '1.50 / 1.95 kg (provisional)'));
+  assert.ok(frameSpec.some((row) => row.label === 'Max payload' && row.value === '5 / 15 kg (provisional)'));
+  assert.ok(frameSpec.some((row) => row.label === 'Max takeoff weight' && row.value === '12 / 24 kg (provisional)'));
   assert.ok(frameSpec.some((row) => row.label === 'Rotor layouts' && row.value === '4 / 6'));
 
   const escCategory = customCategories.find((category) => category.id === 'esc');

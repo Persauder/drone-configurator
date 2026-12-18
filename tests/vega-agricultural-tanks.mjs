@@ -500,13 +500,15 @@ test('frame payload limit and MTOW validation remain authoritative with tanks in
   assert.equal(store.setAgriculturalModule('tank-vega-10l').ok, true);
   assert.equal(store.setPayloadKg(2.9).ok, true);
   assert.equal(validateFrameLimits(config).some((m) => m.code === 'frame-payload-exceeded'), false);
-  assert.equal(store.setPayloadKg(4).ok, true);
-  const messages = validateFrameLimits(config);
-  const payloadError = messages.find((m) => m.code === 'frame-payload-exceeded');
+  assert.equal(store.setPayloadKg(10).ok, true);
+  assert.equal(validateFrameLimits(config).some((m) => m.code === 'frame-payload-exceeded'), false,
+    'full 10 L tank remains within the 15 kg Hexa payload rating');
+  assert.equal(validateFrameLimits({ ...config, payloadKg: 15 }).some(
+    (m) => m.code === 'frame-payload-exceeded'), false, 'payload equality accepted at 15 kg');
+  const payloadMessages = validateFrameLimits({ ...config, payloadKg: 15.01 });
+  const payloadError = payloadMessages.find((m) => m.code === 'frame-payload-exceeded');
   assert.ok(payloadError);
   assert.equal(payloadError.level, 'error');
-  assert.equal(validateFrameLimits({ ...config, payloadKg: 3 }).some(
-    (m) => m.code === 'frame-payload-exceeded'), false, 'payload equality accepted');
 
   // MTOW check includes empty tank mass + liquid mass.
   const baseConfig = {
@@ -536,26 +538,26 @@ test('global payload control model synchronizes standard and liquid modes with s
   assert.equal(model.label, 'Payload');
   assert.equal(model.unit, 'kg');
   assert.equal(model.min, 0);
-  assert.equal(model.max, 3);
+  assert.equal(model.max, 5);
   assert.equal(model.step, 0.1);
   assert.equal(model.value, 1.05);
-  assert.ok(Math.abs(model.sliderPercent - 35) < 1e-9);
-  assert.ok(Math.abs(model.frameLoadPercent - 35) < 1e-9);
+  assert.ok(Math.abs(model.sliderPercent - 21) < 1e-9);
+  assert.ok(Math.abs(model.frameLoadPercent - 21) < 1e-9);
   assert.equal(model.loadBand, 'green');
-  assert.ok(Math.abs(model.remainingKg - 1.95) < 1e-9);
+  assert.ok(Math.abs(model.remainingKg - 3.95) < 1e-9);
   assert.equal(model.overloaded, false);
   assert.equal(model.disabled, false);
-  model = buildPayloadControlModel({ ...standardBase, payloadKg: 1.9 });
+  model = buildPayloadControlModel({ ...standardBase, payloadKg: 3.2 });
   assert.equal(model.loadBand, 'yellow');
-  model = buildPayloadControlModel({ ...standardBase, payloadKg: 2.5 });
+  model = buildPayloadControlModel({ ...standardBase, payloadKg: 4.4 });
   assert.equal(model.loadBand, 'orange');
   // Manual overload is allowed for educational testing; thumb stays at max while
   // the actual value is displayed with an error.
-  model = buildPayloadControlModel({ ...standardBase, payloadKg: 3.6 });
+  model = buildPayloadControlModel({ ...standardBase, payloadKg: 5.6 });
   assert.equal(model.loadBand, 'red');
   assert.equal(model.overloaded, true);
-  assert.equal(model.value, 3.6);
-  assert.equal(model.sliderValue, 3);
+  assert.equal(model.value, 5.6);
+  assert.equal(model.sliderValue, 5);
   assert.ok(Math.abs(model.sliderPercent - 100) < 1e-9);
   assert.ok(Math.abs(model.overloadKg - 0.6) < 1e-9);
   assert.match(model.error ?? '', /exceeds frame limit/i);
@@ -594,10 +596,10 @@ test('global payload control model synchronizes standard and liquid modes with s
   assert.equal(model.liquidMassKg, 7.5);
   assert.equal(model.emptyTankMassKg, 0.45);
   // Drone loading percentage is distinct from tank fill percentage.
-  assert.ok(Math.abs(model.frameLoadPercent - 250) < 1e-9);
+  assert.ok(Math.abs(model.frameLoadPercent - 150) < 1e-9);
   assert.equal(model.loadBand, 'red');
   assert.equal(model.overloaded, true);
-  assert.ok(Math.abs(model.remainingKg - (3 - 7.5)) < 1e-9);
+  assert.ok(Math.abs(model.remainingKg - (5 - 7.5)) < 1e-9);
   assert.match(model.error ?? '', /frame limit/i);
   assert.equal(model.tankId, 'tank-vega-10l');
   for (const [payloadKg, fill] of [[0, 0], [2.5, 25], [5, 50], [7.5, 75], [10, 100]]) {
@@ -653,7 +655,8 @@ test('global payload control model synchronizes standard and liquid modes with s
   synced = buildPayloadControlModel(sync.config);
   assert.equal(synced.mode, 'standard');
   assert.equal(synced.value, 1.5);
-  assert.ok(Math.abs(synced.sliderPercent - 50) < 1e-9);
+  assert.equal(synced.max, 15, 'the synchronized Hexa configuration uses the 15 kg payload profile');
+  assert.ok(Math.abs(synced.sliderPercent - 10) < 1e-9);
 });
 
 test('configuration controller synchronizes agricultural selection and liquid mass without replaying animations on payload updates', () => {

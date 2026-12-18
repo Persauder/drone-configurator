@@ -120,12 +120,12 @@ test('VEGA Quad and Hexa profiles expose independent modular structural quantiti
   assert.equal(hexa.armCount, 6);
 
   // Shared structural quantities are identical in both layouts.
-  assert.deepEqual(quad.sharedSubtotalKg, 0.5);
-  assert.deepEqual(hexa.sharedSubtotalKg, 0.5);
+  assert.deepEqual(quad.sharedSubtotalKg, 0.58);
+  assert.deepEqual(hexa.sharedSubtotalKg, 0.58);
   assert.deepEqual(quad.sharedEntries.map((entry) => entry.name), [
     'Central chassis', 'Internal electronics tray', 'Landing supports', 'Payload cradle',
   ]);
-  assert.deepEqual(quad.sharedEntries.map((entry) => entry.unitMassKg), [0.26, 0.04, 0.12, 0.08]);
+  assert.deepEqual(quad.sharedEntries.map((entry) => entry.unitMassKg), [0.30, 0.05, 0.14, 0.09]);
   assert.equal(quad.sharedEntries.every((entry) =>
     entry.quantity === 1
     && entry.totalMassKg === entry.unitMassKg
@@ -146,23 +146,23 @@ test('VEGA Quad and Hexa profiles expose independent modular structural quantiti
     },
   ]));
   assert.deepEqual(layoutSummary(quad), {
-    'Upper shell': { unit: 0.16, quantity: 1, total: 0.16, class: 'layout-dependent' },
-    Arms: { unit: 0.105, quantity: 4, total: 0.42, class: 'layout-dependent' },
-    'Motor mounting structures': { unit: 0.03, quantity: 4, total: 0.12, class: 'layout-dependent' },
+    'Upper shell': { unit: 0.30, quantity: 1, total: 0.30, class: 'layout-dependent' },
+    Arms: { unit: 0.12, quantity: 4, total: 0.48, class: 'layout-dependent' },
+    'Motor mounting structures': { unit: 0.035, quantity: 4, total: 0.14, class: 'layout-dependent' },
   });
   assert.deepEqual(layoutSummary(hexa), {
-    'Upper shell': { unit: 0.2, quantity: 1, total: 0.2, class: 'layout-dependent' },
-    Arms: { unit: 0.105, quantity: 6, total: 0.63, class: 'layout-dependent' },
-    'Motor mounting structures': { unit: 0.03, quantity: 6, total: 0.18, class: 'layout-dependent' },
+    'Upper shell': { unit: 0.44, quantity: 1, total: 0.44, class: 'layout-dependent' },
+    Arms: { unit: 0.12, quantity: 6, total: 0.72, class: 'layout-dependent' },
+    'Motor mounting structures': { unit: 0.035, quantity: 6, total: 0.21, class: 'layout-dependent' },
   });
 
-  assert.equal(quad.layoutSpecificSubtotalKg, 0.7);
-  assert.equal(quad.totalMassKg, 1.2);
-  assert.equal(hexa.layoutSpecificSubtotalKg, 1.01);
-  assert.equal(hexa.totalMassKg, 1.51);
-  assert.equal(Number((hexa.totalMassKg - quad.totalMassKg).toFixed(9)), 0.31,
+  assert.equal(quad.layoutSpecificSubtotalKg, 0.92);
+  assert.equal(quad.totalMassKg, 1.5);
+  assert.equal(hexa.layoutSpecificSubtotalKg, 1.37);
+  assert.equal(hexa.totalMassKg, 1.95);
+  assert.equal(Number((hexa.totalMassKg - quad.totalMassKg).toFixed(9)), 0.45,
     'Hexa differential = two arms + two motor mounts + heavier shell');
-  assert.equal(Number((2 * 0.105 + 2 * 0.03 + 0.04).toFixed(9)), 0.31);
+  assert.equal(Number((2 * 0.12 + 2 * 0.035 + (0.44 - 0.30)).toFixed(9)), 0.45);
 
   for (const profile of [quad, hexa]) {
     assert.equal(profile.complete, true);
@@ -188,8 +188,8 @@ test('provisional scenario registry keeps active defaults separate from review-o
   const active = scenarios.find((scenario) => scenario.id === api.ACTIVE_FRAME_MASS_SCENARIO);
   assert.ok(active);
   assert.equal(active.status, 'active-provisional-default');
-  assert.equal(active.quadTotalMassKg, 1.2);
-  assert.equal(active.hexaTotalMassKg, 1.51);
+  assert.equal(active.quadTotalMassKg, 1.5);
+  assert.equal(active.hexaTotalMassKg, 1.95);
   assert.deepEqual(api.frameMassProfiles, active.profiles);
 
   const conservative = scenarios.find((scenario) => scenario.id === 'conservative-provisional');
@@ -217,7 +217,7 @@ test('VEGA Core has no assumed arm layout and reports only the shared provisiona
   const specification = api.resolveFrameSpecificationForConfiguration(config);
   assert.ok(specification);
   assert.equal(specification.armCount, undefined);
-  assert.equal(specification.frameMassKg, 0.5);
+  assert.equal(specification.frameMassKg, 0.58);
   assert.equal(specification.estimated, true);
   assert.equal(api.getArmCount(config), undefined);
   assert.equal(api.getRepresentedRotorCount(config), undefined);
@@ -227,9 +227,9 @@ test('VEGA Core has no assumed arm layout and reports only the shared provisiona
   assert.equal(breakdown.layoutName, 'Core');
   assert.equal(breakdown.armCount, undefined);
   assert.equal(breakdown.resolvedFrom, 'shared-subtotal-core');
-  assert.equal(breakdown.sharedSubtotalKg, 0.5);
+  assert.equal(breakdown.sharedSubtotalKg, 0.58);
   assert.equal(breakdown.layoutSpecificSubtotalKg, undefined);
-  assert.equal(breakdown.knownSubtotalKg, 0.5);
+  assert.equal(breakdown.knownSubtotalKg, 0.58);
   assert.equal(breakdown.totalMassKg, undefined);
   assert.equal(breakdown.complete, false);
   assert.equal(breakdown.estimated, true);
@@ -243,7 +243,7 @@ test('VEGA Core has no assumed arm layout and reports only the shared provisiona
   assert.equal(massStatus.complete, false);
   assert.ok(massStatus.missing.includes('Frame structure layout'));
   assert.ok(massStatus.estimated.includes('Frame structure (shared subtotal)'));
-  assert.equal(api.calculateTotalMass(config) > 0.5, true,
+  assert.equal(api.calculateTotalMass(config) > 0.58, true,
     'known shared subtotal plus installed electronics remains available');
   assert.equal(api.calculateEstimatedFlightTimeMinutes(config), undefined,
     'incomplete Core structural mass must not produce a falsely complete flight time');
@@ -265,24 +265,24 @@ test('Quad to Hexa and Hexa to Quad switching resolves independent profiles dete
   const quadBreakdown = api.resolveFrameStructuralMassBreakdown(configuration);
   const quadMass = api.calculateTotalMass(configuration);
   assert.equal(quadBreakdown.layoutName, 'Quad');
-  assert.equal(quadBreakdown.totalMassKg, 1.2);
-  assert.equal(api.resolveFrameSpecificationForConfiguration(configuration).frameMassKg, 1.2);
+  assert.equal(quadBreakdown.totalMassKg, 1.5);
+  assert.equal(api.resolveFrameSpecificationForConfiguration(configuration).frameMassKg, 1.5);
 
   assert.equal(store.setRotorCount(6).ok, true);
   const hexaBreakdown = api.resolveFrameStructuralMassBreakdown(configuration);
   const hexaMass = api.calculateTotalMass(configuration);
   assert.equal(hexaBreakdown.layoutName, 'Hexa');
-  assert.equal(hexaBreakdown.totalMassKg, 1.51);
-  assert.equal(api.resolveFrameSpecificationForConfiguration(configuration).frameMassKg, 1.51);
-  assert.equal(Number((hexaBreakdown.totalMassKg - quadBreakdown.totalMassKg).toFixed(9)), 0.31);
+  assert.equal(hexaBreakdown.totalMassKg, 1.95);
+  assert.equal(api.resolveFrameSpecificationForConfiguration(configuration).frameMassKg, 1.95);
+  assert.equal(Number((hexaBreakdown.totalMassKg - quadBreakdown.totalMassKg).toFixed(9)), 0.45);
   assert.equal(hexaBreakdown.includedEntries.find((entry) => entry.name === 'Arms').quantity, 6);
-  assert.ok(Math.abs(hexaMass - quadMass) > 0.31,
+  assert.ok(Math.abs(hexaMass - quadMass) > 0.45,
     'total mass also follows selected motor/propeller/ESC quantities for the new layout');
 
   assert.equal(store.setRotorCount(4).ok, true);
   const restored = api.resolveFrameStructuralMassBreakdown(configuration);
   assert.equal(restored.layoutName, 'Quad');
-  assert.equal(restored.totalMassKg, 1.2);
+  assert.equal(restored.totalMassKg, 1.5);
   assert.equal(api.calculateTotalMass(configuration), quadMass);
   assert.equal(restored.includedEntries.find((entry) => entry.name === 'Arms').quantity, 4);
 });
@@ -290,8 +290,8 @@ test('Quad to Hexa and Hexa to Quad switching resolves independent profiles dete
 test('X8 inherits Quad and X12 inherits Hexa physical arm profiles without multiplying arms by propellers', () => {
   const coaxialMotor = byId(api.motors, 'motor-vega-coaxial-reinforced');
   for (const testCase of [
-    { arms: 4, layout: 'Quad', mass: 1.2, represented: 8 },
-    { arms: 6, layout: 'Hexa', mass: 1.51, represented: 12 },
+    { arms: 4, layout: 'Quad', mass: 1.5, represented: 8 },
+    { arms: 6, layout: 'Hexa', mass: 1.95, represented: 12 },
   ]) {
     const config = completeVega(testCase.arms, { motor: coaxialMotor });
     const propulsion = api.resolvePropulsionProfile(config);
@@ -369,13 +369,16 @@ test('independent layout limits are configurable per layout through profiles/ove
   for (const profile of [productionQuad, productionHexa]) {
     assert.equal(profile.estimated, true);
     assert.match(profile.specificationSource, /provisional/i);
-    assert.equal(profile.maxPayloadKg, 3);
-    assert.equal(profile.maxTakeoffWeightKg, 7.5);
+    assert.match(profile.specificationSource, /2\.4\.4/i);
     assert.equal(profile.maxPropellerDiameterInch, 30);
     assert.equal(Object.hasOwn(profile, 'wheelbaseMm'), false);
   }
-  assert.equal(productionQuad.frameMassKg, 1.2);
-  assert.equal(productionHexa.frameMassKg, 1.51);
+  assert.equal(productionQuad.frameMassKg, 1.5);
+  assert.equal(productionQuad.maxPayloadKg, 5);
+  assert.equal(productionQuad.maxTakeoffWeightKg, 12);
+  assert.equal(productionHexa.frameMassKg, 1.95);
+  assert.equal(productionHexa.maxPayloadKg, 15);
+  assert.equal(productionHexa.maxTakeoffWeightKg, 24);
 
   const syntheticOptions = {
     profiles: [
@@ -413,9 +416,9 @@ test('independent layout limits are configurable per layout through profiles/ove
   const hexaMass = api.calculateTotalMass(hexaConfig, syntheticOptions);
   const productionQuadMass = api.calculateTotalMass(quadConfig);
   const productionHexaMass = api.calculateTotalMass(hexaConfig);
-  assert.ok(Math.abs((productionQuadMass - quadMass) - 0.2) < 1e-9,
+  assert.ok(Math.abs((productionQuadMass - quadMass) - (1.5 - 1.0)) < 1e-9,
     'synthetic Quad structural mass change propagates into total mass');
-  assert.ok(Math.abs((productionHexaMass - hexaMass) - (1.51 - 1.8)) < 1e-9,
+  assert.ok(Math.abs((productionHexaMass - hexaMass) - (1.95 - 1.8)) < 1e-9,
     'synthetic Hexa structural mass change propagates into total mass');
 
   const quadPayloadConfig = { ...quadConfig, payloadKg: 2.5 };
@@ -455,9 +458,10 @@ test('independent layout limits are configurable per layout through profiles/ove
     .some((message) => message.code === 'frame-mtow-exceeded'), false);
 
   // Production profiles are still untouched afterwards.
-  assert.equal(api.resolveFrameSpecificationForConfiguration(quadConfig).frameMassKg, 1.2);
-  assert.equal(api.resolveFrameSpecificationForConfiguration(hexaConfig).frameMassKg, 1.51);
-  assert.equal(api.resolveFrameSpecificationForConfiguration(quadConfig).maxPayloadKg, 3);
+  assert.equal(api.resolveFrameSpecificationForConfiguration(quadConfig).frameMassKg, 1.5);
+  assert.equal(api.resolveFrameSpecificationForConfiguration(hexaConfig).frameMassKg, 1.95);
+  assert.equal(api.resolveFrameSpecificationForConfiguration(quadConfig).maxPayloadKg, 5);
+  assert.equal(api.resolveFrameSpecificationForConfiguration(hexaConfig).maxPayloadKg, 15);
 });
 
 test('synthetic structural mass profiles alter dependent totals while production data stays immutable', () => {
@@ -487,8 +491,8 @@ test('synthetic structural mass profiles alter dependent totals while production
   const changedMass = api.calculateTotalMass(quadConfig, options);
   assert.ok(Math.abs(changedMass - (baseMass + delta)) < 1e-9);
   const changedBreakdown = api.resolveFrameStructuralMassBreakdown(quadConfig, options);
-  assert.equal(changedBreakdown.totalMassKg, 2.0);
-  assert.equal(changedBreakdown.sharedSubtotalKg, 1.3);
+  assert.equal(changedBreakdown.totalMassKg, 2.3);
+  assert.equal(changedBreakdown.sharedSubtotalKg, 1.38);
   assert.equal(changedBreakdown.complete, true);
   assert.match(changedBreakdown.provenance.sourceReference, /synthetic fixture/);
 
@@ -498,7 +502,7 @@ test('synthetic structural mass profiles alter dependent totals while production
   assert.ok(api.getMassAccountingStatus(quadConfig, options).estimated.includes('Frame structure'));
 
   // Only the matching layout is replaced; production data stays untouched.
-  assert.equal(api.resolveFrameStructuralMassBreakdown(completeVega(6), options).totalMassKg, 1.51);
+  assert.equal(api.resolveFrameStructuralMassBreakdown(completeVega(6), options).totalMassKg, 1.95);
   assert.equal(JSON.stringify({
     frames: api.frames,
     profiles: api.frameLayoutProfiles,
