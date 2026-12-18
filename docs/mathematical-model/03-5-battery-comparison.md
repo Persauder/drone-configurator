@@ -1,5 +1,12 @@
 # Mathematical Model 2.3.5 - Battery Catalogue and Dynamic Comparison System
 
+> Note (Phase 2.3.6): The Multispectral Camera now uses owner-approved
+> reference-based `PROJECT_ESTIMATE` specifications (0.050 kg, 1.716 W, 5.2 V)
+> and no longer has missing mass/power fields. The battery missing-specification
+> handling described below remains valid for any missing/invalid electronics
+> fields and is regression-tested with synthetic fixtures. See
+> `03-6-electronics-accounting.md`.
+
 This phase extends the educational battery catalogue with pure compatibility
 previews, energy and mass-information calculations, and dynamic comparison
 against the installed battery. It follows the Phase 2.3.4 ESC preview

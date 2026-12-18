@@ -296,10 +296,23 @@ const ELECTRONICS_FIELDS: readonly [string, SpecificationUnit][] = [
   ['operatingVoltage', 'V'],
 ];
 
+const MAPIR_MULTISPECTRAL_REFERENCE =
+  'https://www.mapir.camera/products/survey3w-camera-red-green-nir-rgn-ndvi';
+
 for (const component of electronics) {
   const unavailable = component.specificationsUnavailable === true;
+  const referenceEstimated = component.id === 'electronics-multispectral-camera';
   for (const [field, unit] of ELECTRONICS_FIELDS) {
-    if (unavailable) {
+    if (referenceEstimated) {
+      add('electronics', component.id, field, meta(
+        'PROJECT_ESTIMATE',
+        `${MAPIR_MULTISPECTRAL_REFERENCE}; ${ELECTRONICS_SOURCE}; docs/mathematical-model/03-6-electronics-accounting.md`,
+        unit,
+        'estimated',
+        'Reference-based project-estimate simulation specification using the official MAPIR Survey3W RGN (NDVI) reference: 50 g without internal battery, 0.33 A at 5.2 V during photo capture (1.716 W), assuming continuous active capture and external power. The conceptual VEGA integrated multispectral extension is not an exact MAPIR product; manufacturer verification of the VEGA implementation is not claimed.',
+        true,
+      ));
+    } else if (unavailable) {
       add('electronics', component.id, field, meta(
         'UNKNOWN',
         `${ELECTRONICS_SOURCE} (${component.id} specificationsUnavailable entry)`,
@@ -544,8 +557,8 @@ export const conceptualComponentRecords: readonly ConceptualComponentRecord[] = 
   })),
   Object.freeze({
     category: 'electronics', componentId: 'electronics-multispectral-camera',
-    sourceReference: 'src/data/electronics.ts; DOCUMENTATION.md multispectral section',
-    note: 'Conceptual optional integrated multispectral sensor extension; specifications unavailable.',
+    sourceReference: `${MAPIR_MULTISPECTRAL_REFERENCE}; src/data/electronics.ts; docs/mathematical-model/03-6-electronics-accounting.md`,
+    note: 'Conceptual optional integrated multispectral sensor extension; reference-based PROJECT_ESTIMATE simulation specifications from the MAPIR Survey3W RGN (NDVI) reference (not an exact MAPIR product; no manufacturer verification of the conceptual VEGA implementation claimed).',
   }),
   ...agriculturalModules.map((m) => Object.freeze({
     category: 'agriculturalModule' as const, componentId: m.id,

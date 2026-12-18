@@ -143,12 +143,23 @@ test('specification metadata lookup centralizes per-field provenance and preserv
   const multispectralMass = api.resolveSpecificationMetadata(
     'electronics', 'electronics-multispectral-camera', 'weightKg',
   );
-  assert.equal(multispectralMass.sourceType, 'UNKNOWN');
-  assert.equal(multispectralMass.verificationStatus, 'unavailable');
+  assert.equal(multispectralMass.sourceType, 'PROJECT_ESTIMATE');
+  assert.equal(multispectralMass.verificationStatus, 'estimated');
+  assert.equal(multispectralMass.estimated, true);
+  assert.match(multispectralMass.sourceReference, /mapir\.camera\/products\/survey3w/);
+  assert.match(multispectralMass.note, /MAPIR Survey3W RGN/i);
+  assert.match(multispectralMass.note, /not an exact MAPIR product/i);
+  assert.match(multispectralMass.note, /manufacturer verification.*not claimed/i);
   const multispectralPower = api.resolveSpecificationMetadata(
     'electronics', 'electronics-multispectral-camera', 'averagePowerW',
   );
   assert.equal(multispectralPower.unit, 'W');
+  assert.equal(multispectralPower.sourceType, 'PROJECT_ESTIMATE');
+  const multispectralVoltage = api.resolveSpecificationMetadata(
+    'electronics', 'electronics-multispectral-camera', 'operatingVoltage',
+  );
+  assert.equal(multispectralVoltage.unit, 'V');
+  assert.equal(multispectralVoltage.sourceType, 'PROJECT_ESTIMATE');
 
   const tankMass = api.resolveSpecificationMetadata(
     'agriculturalModule', 'tank-vega-10l', 'emptyMassKg',
@@ -238,8 +249,8 @@ test('catalogue coverage inventory has complete provenance and no invalid produc
     agriculturalModule: 3,
   });
   assert.equal(report.specifications.total, 230);
-  assert.equal(report.specifications.populated, 220);
-  assert.equal(report.specifications.missing, 10);
+  assert.equal(report.specifications.populated, 223);
+  assert.equal(report.specifications.missing, 7);
   assert.equal(report.specifications.frameLayoutEntries.length, 24);
   assert.equal(report.specifications.entries.every((entry) => Boolean(entry.metadata)), true);
   assert.equal(report.specifications.frameLayoutEntries.every((entry) => Boolean(entry.metadata)), true);
@@ -249,15 +260,15 @@ test('catalogue coverage inventory has complete provenance and no invalid produc
     CATALOGUE_DEFAULT: 201,
     MEASURED_DIGITAL_GEOMETRY: 4,
     MANUFACTURER_DOCUMENTED: 0,
-    PROJECT_ESTIMATE: 11,
+    PROJECT_ESTIMATE: 14,
     DERIVED_VALUE: 4,
-    UNKNOWN: 10,
+    UNKNOWN: 7,
   });
   assert.deepEqual(report.specifications.displayStatusCounts, {
     documented: 201,
-    estimated: 11,
+    estimated: 14,
     derived: 8,
-    unknown: 10,
+    unknown: 7,
   });
   assert.equal(report.missingProvenance.length, 0);
   assert.equal(report.invalidNumericValues.length, 0);
@@ -265,7 +276,7 @@ test('catalogue coverage inventory has complete provenance and no invalid produc
   assert.equal(report.duplicateComponentIds.length, 0);
   assert.equal(report.missingSourceReferences.length, 0);
   assert.equal(report.unsupportedPerformanceClaims.length, 0);
-  assert.equal(report.missingSpecifications.length, 10);
+  assert.equal(report.missingSpecifications.length, 7);
   assert.equal(report.missingGeometrySpecifications.length, 6);
   assert.deepEqual(
     report.missingAssetMappings.map((entry) => `${entry.category}:${entry.componentId}`).sort(),
@@ -286,7 +297,7 @@ test('catalogue coverage inventory has complete provenance and no invalid produc
   );
   assert.equal(report.conceptualComponentRecords.length, 14);
   assert.equal(report.massAccounting.entries.length, 65);
-  assert.equal(report.massAccounting.summary.missingMassDataIds.length, 13);
+  assert.equal(report.massAccounting.summary.missingMassDataIds.length, 12);
   assert.equal(report.massAccounting.summary.potentiallyDuplicatedIds.length, 6);
 });
 
@@ -295,9 +306,6 @@ test('missing and unknown data are explicit and never fabricated', () => {
   assert.deepEqual(
     report.missingSpecifications.map((entry) => `${entry.category}:${entry.componentId}.${entry.field}`).sort(),
     [
-      'electronics:electronics-multispectral-camera.averagePowerW',
-      'electronics:electronics-multispectral-camera.operatingVoltage',
-      'electronics:electronics-multispectral-camera.weightKg',
       'motor:motor-vega-coaxial-reinforced.averageCurrent',
       'motor:motor-vega-coaxial-reinforced.kv',
       'motor:motor-vega-coaxial-reinforced.maxCurrent',
@@ -317,9 +325,10 @@ test('missing and unknown data are explicit and never fabricated', () => {
     assert.equal(coaxial[field], undefined);
   }
   const multispectral = byId(api.electronics, 'electronics-multispectral-camera');
-  for (const field of ['weightKg', 'averagePowerW', 'operatingVoltage']) {
-    assert.equal(multispectral[field], undefined);
-  }
+  assert.equal(multispectral.weightKg, 0.050);
+  assert.equal(multispectral.averagePowerW, 1.716);
+  assert.equal(multispectral.operatingVoltage, 5.2);
+  assert.equal(multispectral.specificationsUnavailable, undefined);
   assert.deepEqual(
     report.missingGeometrySpecifications.map((entry) => `${entry.category}:${entry.componentId}:${entry.availability}`).sort(),
     [
@@ -336,7 +345,12 @@ test('missing and unknown data are explicit and never fabricated', () => {
 
 test('estimated and derived specification values are classified truthfully', () => {
   const report = api.inspectCatalogueQuality();
-  assert.equal(report.estimatedValues.length, 15);
+  assert.equal(report.estimatedValues.length, 18);
+  const multispectralEstimates = report.estimatedValues.filter((entry) =>
+    entry.category === 'electronics' && entry.componentId === 'electronics-multispectral-camera');
+  assert.equal(multispectralEstimates.length, 3);
+  assert.equal(multispectralEstimates.every((entry) => entry.sourceType === 'PROJECT_ESTIMATE'
+    && entry.metadata.estimated === true && entry.metadata.verificationStatus === 'estimated'), true);
   const vegaMasses = report.estimatedValues.filter((entry) =>
     entry.category === 'propeller' && entry.componentId.startsWith('propeller-vega-')
     && entry.field === 'weightKg');

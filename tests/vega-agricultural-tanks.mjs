@@ -478,14 +478,20 @@ test('empty tank mass is counted once and liquid mass is counted exactly once in
   assert.equal(missingStatus.complete, false);
   assert.ok(missingStatus.missing.some((label) => /Compact Tank empty mass/.test(label)));
   assert.ok(Math.abs(calculateTotalMass(withoutMass) - (baseMass + 2.5)) < 1e-12);
-  // Existing multispectral missing mass also marks accounting incomplete.
-  const withMultispectral = {
-    ...{ ...config, agriculturalModule: undefined, savedPayloadKg: undefined },
-    electronics: [...config.electronics, electronics.find((item) => item.id === MULTISPECTRAL_ID)],
+  // Synthetic missing mass still marks accounting incomplete (regression coverage).
+  const missingMassComponent = {
+    ...electronics.find((item) => item.id === MULTISPECTRAL_ID),
+    id: 'electronics-synthetic-unknown-mass',
+    name: 'Synthetic Unknown-Mass Sensor',
+    weightKg: undefined,
   };
-  const multiStatus = getMassAccountingStatus(withMultispectral);
-  assert.equal(multiStatus.complete, false);
-  assert.ok(multiStatus.missing.some((label) => /Multispectral Camera/.test(label)));
+  const withMissingMass = {
+    ...{ ...config, agriculturalModule: undefined, savedPayloadKg: undefined },
+    electronics: [...config.electronics, missingMassComponent],
+  };
+  const missingMassStatus = getMassAccountingStatus(withMissingMass);
+  assert.equal(missingMassStatus.complete, false);
+  assert.ok(missingMassStatus.missing.some((label) => /Synthetic Unknown-Mass Sensor/.test(label)));
 });
 
 test('frame payload limit and MTOW validation remain authoritative with tanks installed', () => {

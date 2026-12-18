@@ -42,8 +42,15 @@ const propeller = (id) => byId(api.propellers, id);
 const esc = (id) => byId(api.escs, id);
 const battery = (id) => byId(api.batteries, id);
 const required = api.electronics.filter((item) => item.required);
-const multispectral = byId(api.electronics, 'electronics-multispectral-camera');
 const camera = byId(api.electronics, 'electronics-camera');
+const syntheticMissingMassAndPower = {
+  ...camera, id: 'electronics-synthetic-unspecified', name: 'Synthetic Unspecified Sensor',
+  weightKg: undefined, averagePowerW: undefined,
+};
+const syntheticMissingMass = {
+  ...camera, id: 'electronics-synthetic-unknown-mass', name: 'Synthetic Unknown-Mass Sensor',
+  weightKg: undefined,
+};
 const compactTank = byId(api.agriculturalModules, 'tank-vega-5l');
 
 function config({
@@ -264,7 +271,7 @@ test('unknown electronics mass and power preserve battery energy but suppress de
     propellerId: 'propeller-vega-v280',
     escId: 'esc-v55',
     batteryId: 'battery-b6-10000',
-    electronics: [...required, multispectral, camera],
+    electronics: [...required, syntheticMissingMassAndPower, camera],
   });
   const evaluation = api.evaluateBatteryCompatibility(installed, 'battery-b6-10000');
   assert.equal(evaluation.state, 'unverified');
@@ -276,9 +283,9 @@ test('unknown electronics mass and power preserve battery energy but suppress de
   assert.equal(evaluation.batteryMassSharePercent, undefined);
   assert.equal(evaluation.massAccountingComplete, false);
   assert.ok(evaluation.missingSpecifications.some((field) =>
-    field.includes('electronics-multispectral-camera') && field.endsWith('.weightKg')));
+    field.includes('electronics-synthetic-unspecified') && field.endsWith('.weightKg')));
   assert.ok(evaluation.missingSpecifications.some((field) =>
-    field.includes('electronics-multispectral-camera') && field.endsWith('.averagePowerW')));
+    field.includes('electronics-synthetic-unspecified') && field.endsWith('.averagePowerW')));
   assert.equal(api.calculateEstimatedFlightTimeMinutes(installed), undefined);
 
   const candidate = api.evaluateBatteryCompatibility(installed, 'battery-b8-12000');
@@ -567,7 +574,7 @@ test('battery catalogue cards expose energy/specs/comparison and mass breakdown 
 
   const unknownMassConfig = {
     ...configuration,
-    electronics: [...required, multispectral],
+    electronics: [...required, syntheticMissingMass],
   };
   const unknownView = api.buildMassBreakdownViewModel(unknownMassConfig);
   assert.equal(unknownView.batteryInfo.rows.find((row) => row.label === 'Battery mass share').valueText,

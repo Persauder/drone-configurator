@@ -401,13 +401,17 @@ test('tank compatibility remains based on physical arm count for Quad/Hexa and X
 test('missing mathematical data, malformed configurations and Core status preserve existing handling', () => {
   const quad = completeVega(4);
   const multispectral = byId(api.electronics, 'electronics-multispectral-camera');
+  const syntheticUnknownMass = {
+    ...multispectral, id: 'electronics-synthetic-unknown-mass', name: 'Synthetic Unknown-Mass Sensor',
+    weightKg: undefined,
+  };
   const withMissingMass = {
     ...quad,
-    electronics: [...quad.electronics, multispectral],
+    electronics: [...quad.electronics, syntheticUnknownMass],
   };
   const massStatus = api.getMassAccountingStatus(withMissingMass);
   assert.equal(massStatus.complete, false);
-  assert.ok(massStatus.missing.includes('Multispectral Camera'));
+  assert.ok(massStatus.missing.includes('Synthetic Unknown-Mass Sensor'));
   assert.ok(api.validateConfiguration(withMissingMass)
     .some((message) => message.code === 'calculation-data-missing'));
   assert.equal(api.calculateThrustToWeight(withMissingMass), undefined);

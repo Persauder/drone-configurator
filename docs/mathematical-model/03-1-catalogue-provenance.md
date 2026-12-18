@@ -1,5 +1,9 @@
 # Mathematical Model 2.3.1 - Catalogue Data Provenance and Specification Consistency
 
+> Note (Phase 2.3.6): The Multispectral Camera fields formerly listed as
+> unavailable are now owner-approved reference-based `PROJECT_ESTIMATE`
+> specifications; see `03-6-electronics-accounting.md` for current counts.
+
 This phase introduces a data-provenance architecture and reusable catalogue
 quality inspection for the educational drone configurator. It does not change
 any existing component numerical specification, electrical rating, frame

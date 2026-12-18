@@ -115,16 +115,16 @@ function vegaContext(mission, rotorCount, extras = {}) {
   return config;
 }
 
-test('Multispectral Camera is a VEGA Quad/Hexa optional electronics extension with no invented specs', () => {
+test('Multispectral Camera is a VEGA Quad/Hexa optional electronics extension with reference-based simulation specs', () => {
   const record = configApi.electronics.find((item) => item.id === MULTISPECTRAL_ID);
   assert.ok(record);
   assert.equal(record.name, 'Multispectral Camera');
   assert.equal(record.required, false);
   assert.equal(record.integratedSensorExtension, true);
-  assert.equal(record.specificationsUnavailable, true);
-  assert.equal(record.weightKg, undefined);
-  assert.equal(record.averagePowerW, undefined);
-  assert.equal(record.operatingVoltage, undefined);
+  assert.equal(record.specificationsUnavailable, undefined);
+  assert.equal(record.weightKg, 0.050);
+  assert.equal(record.averagePowerW, 1.716);
+  assert.equal(record.operatingVoltage, 5.2);
   assert.equal(configApi.hasMultispectralCamera([record]), true);
   assert.equal(configApi.isVegaQuadOrHexaConfiguration('frame-aster-680', 4), true);
   assert.equal(configApi.isVegaQuadOrHexaConfiguration('frame-aster-680', 6), true);
@@ -150,28 +150,34 @@ test('Multispectral Camera is a VEGA Quad/Hexa optional electronics extension wi
   assert.equal(config.electronics.filter((item) => item.id === 'electronics-camera').length, 1,
     'required RGB Camera remains installed');
 
-  // Standard and coaxial VEGA layouts preserve the optional selection.
+  // Reference-estimate mass/power are counted exactly once (not invented zero,
+  // and not suppressed as previously unspecified catalogue data).
+  const massWithSensor = configApi.calculateTotalMass(config);
+  const withoutSensor = {
+    ...config,
+    electronics: config.electronics.filter((item) => item.id !== MULTISPECTRAL_ID),
+  };
+  assert.ok(Math.abs(massWithSensor - configApi.calculateTotalMass(withoutSensor) - 0.050) < 1e-9,
+    'reference-estimate multispectral mass is counted exactly once');
+  const power = configApi.calculateCurrentAndPower(config);
+  assert.ok(Math.abs(power.electronicsPowerW - 13.016) < 1e-9,
+    'required electronics + RGB camera + multispectral = 13.016 W electronically');
+  assert.equal(typeof power.averagePowerW, 'number');
+  assert.ok(power.averagePowerW > 0);
+  const summary = configApi.calculateBasicSummary(config);
+  assert.equal(typeof summary.averagePowerW, 'number');
+  assert.ok(summary.averagePowerW > 0);
+
+  // Standard and coaxial VEGA layouts preserve the optional selection and the
+  // conceptual coaxial limitations (mass/power remain unavailable).
   assert.equal(store.setRotorCount(6).ok, true);
   assert.equal(config.electronics.some((item) => item.id === MULTISPECTRAL_ID), true);
   assert.equal(store.setMotor('motor-vega-coaxial-reinforced').ok, true);
   assert.equal(config.motor.coaxial, true);
   assert.equal(config.electronics.some((item) => item.id === MULTISPECTRAL_ID), true);
   assert.equal(config.electronics.some((item) => item.id === 'electronics-camera'), true);
-
-  // No invented mass/power values are added to calculations.
-  const massWithSensor = configApi.calculateTotalMass(config);
-  const withoutSensor = {
-    ...config,
-    electronics: config.electronics.filter((item) => item.id !== MULTISPECTRAL_ID),
-  };
-  assert.equal(massWithSensor, configApi.calculateTotalMass(withoutSensor),
-    'unspecified multispectral mass is not invented');
-  const power = configApi.calculateCurrentAndPower(config);
-  assert.equal(power.averagePowerW, undefined,
-    'power becomes unavailable rather than using invented values');
-  assert.equal(power.electronicsPowerW, undefined);
-  const summary = configApi.calculateBasicSummary(config);
-  assert.equal(summary.averagePowerW, undefined);
+  assert.equal(configApi.calculateTotalMass(config), undefined);
+  assert.equal(configApi.calculateCurrentAndPower(config).electronicsPowerW, undefined);
 
   const catalogue = configApi.buildWorkshopCatalogue(config, true);
   const requiredCategory = catalogue.find((category) => category.id === 'required-electronics');
@@ -183,11 +189,16 @@ test('Multispectral Camera is a VEGA Quad/Hexa optional electronics extension wi
   assert.equal(multispectralCategory.kind, 'electronics');
   assert.equal(multispectralCategory.status, 'installed');
   const option = multispectralCategory.options[0];
-  assert.ok(option.specs.some((row) => row.label === 'Mass' && row.value === 'Not specified'));
-  assert.ok(option.specs.some((row) => row.label === 'Average power' && row.value === 'Not specified'));
-  assert.ok(option.specs.some((row) => row.label === 'Operating voltage' && row.value === 'Not specified'));
+  assert.ok(option.specs.some((row) => row.label === 'Mass' && row.value === '0.050 kg'));
+  assert.ok(option.specs.some((row) => row.label === 'Average power' && row.value === '1.716 W'));
+  assert.ok(option.specs.some((row) => row.label === 'Operating voltage' && row.value === '5.2 V'));
   assert.ok(option.specs.some((row) => row.label === 'Installation'
     && row.value === 'Optional, integrated sensor extension'));
+  assert.match(option.specs.find((row) => row.label === 'Specification status').value,
+    /Estimated.*project estimate.*reference-based simulation.*not manufacturer-verified/i);
+  assert.match(option.specs.find((row) => row.label === 'Dependencies').value, /Requires Camera/i);
+  assert.ok(option.electronicsImpact, 'optional multispectral card exposes a component impact preview');
+  assert.equal(option.electronicsImpact.action, 'remove');
   const future = catalogue.find((category) => category.id === 'future-modules');
   assert.equal(future.options.some((entry) => entry.id === 'future-multispectral-camera'), false);
 

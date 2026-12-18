@@ -8,7 +8,15 @@ export const electronics: ElectronicComponent[] = [
     { id: 'electronics-thermal-camera', name: 'Thermal Camera', weightKg: 0.28, category: 'imaging', required: false, averagePowerW: 12, operatingVoltage: 12 },
     { id: 'electronics-gimbal', name: 'Gimbal', weightKg: 0.48, category: 'stabilization', required: false, averagePowerW: 18, operatingVoltage: 12 },
     { id: 'electronics-lidar', name: 'LiDAR', weightKg: 0.25, category: 'sensing', required: false, averagePowerW: 28, operatingVoltage: 24 },
-    // Optional VEGA-only integrated sensor extension. Catalog mass, power and
-    // operating voltage are intentionally unspecified (not invented).
-    { id: 'electronics-multispectral-camera', name: 'Multispectral Camera', category: 'imaging', required: false, integratedSensorExtension: true, specificationsUnavailable: true },
+    // Optional VEGA-only integrated sensor extension. Reference-based
+    // simulation specifications from the approved MAPIR Survey3W RGN (NDVI)
+    // reference: 50 g without internal battery, 0.33 A at 5.2 V during photo
+    // capture (=> 1.716 W), assuming continuous active capture and external
+    // power. The conceptual VEGA implementation is not an exact MAPIR product.
+    {
+        id: 'electronics-multispectral-camera', name: 'Multispectral Camera',
+        weightKg: 0.050, category: 'imaging', required: false,
+        averagePowerW: 1.716, operatingVoltage: 5.2,
+        integratedSensorExtension: true,
+    },
 ];

@@ -81,7 +81,7 @@ VEGA is one modular frame family with a neutral zero-arm core and separate 4-arm
 - **Frame and shell:** persistent shared chassis, landing supports, stabilizers, removable white shell and internal electronics bay; arm clamp latches animate during layout transitions.
 - **Propulsion:** M3508, M4012 and M5010 medium motors with arm-end housings; dedicated V240/V280/V300 two-blade propellers with motor-adapted hubs; optional conceptual reinforced coaxial motor with upper CW and lower open-bore CCW propellers on each arm. Coaxial performance calculations remain intentionally unavailable.
 - **Power:** V40/V55/V70 individual ESC concepts grouped as an internal module bank, and B6 10000/B8 12000/B12 16000 hard-case internal battery concepts.
-- **Integrated camera and electronics:** required internal Flight Controller/GNSS/RC receiver and antenna; optional integrated front RGB camera with tilt/sweep and preview; optional **Multispectral Camera** integrated sensor extension (catalog mass/power/voltage intentionally unspecified).
+- **Integrated camera and electronics:** required internal Flight Controller/GNSS/RC receiver and antenna; optional integrated front RGB camera with tilt/sweep and preview; optional **Multispectral Camera** integrated sensor extension (reference-based `PROJECT_ESTIMATE` simulation values 0.050 kg / 1.716 W / 5.2 V; not an exact MAPIR product or manufacturer-verified).
 
 ## Agricultural Modules, Fuel/Payload Management and Demonstrations
 

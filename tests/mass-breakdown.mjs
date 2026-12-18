@@ -45,6 +45,10 @@ const aster450 = byId(api.frames, 'frame-aster-450');
 const required = api.electronics.filter((item) => item.required);
 const camera = byId(api.electronics, 'electronics-camera');
 const multispectral = byId(api.electronics, 'electronics-multispectral-camera');
+const syntheticUnknownMass = {
+  ...camera, id: 'electronics-synthetic-unknown-mass', name: 'Synthetic Unknown-Mass Sensor',
+  weightKg: undefined,
+};
 const compactTank = byId(api.agriculturalModules, 'tank-vega-5l');
 const standardTank = byId(api.agriculturalModules, 'tank-vega-10l');
 
@@ -278,7 +282,7 @@ test('estimated frame and component inputs propagate provenance into dependent b
 
 test('unknown mass propagates as incomplete/unavailable and never yields a complete flight-time estimate', () => {
   const withUnknown = completeVega(4, {
-    electronics: [...required, camera, multispectral],
+    electronics: [...required, camera, syntheticUnknownMass],
   });
   const breakdown = api.calculateMassBreakdown(withUnknown);
   const electronics = api.getMassBreakdownCategory(breakdown, 'electronics');
@@ -287,8 +291,8 @@ test('unknown mass propagates as incomplete/unavailable and never yields a compl
   assert.equal(electronics.status, 'incomplete');
   assert.equal(electronics.totalMassKg, undefined);
   assert.equal(typeof electronics.knownSubtotalKg, 'number');
-  assert.ok(electronics.missing.includes('Multispectral Camera'));
-  const unknownItem = electronics.items.find((item) => item.id === `electronics:${multispectral.id}`);
+  assert.ok(electronics.missing.includes('Synthetic Unknown-Mass Sensor'));
+  const unknownItem = electronics.items.find((item) => item.id === `electronics:${syntheticUnknownMass.id}`);
   assert.equal(unknownItem.totalMassKg, undefined);
   assert.equal(unknownItem.status, 'unknown');
   assert.equal(unknownItem.includedInTotal, false);
@@ -296,7 +300,7 @@ test('unknown mass propagates as incomplete/unavailable and never yields a compl
   assert.equal(breakdown.total.complete, false);
   assert.equal(breakdown.total.totalMassKg, undefined);
   assert.equal(breakdown.total.status, 'incomplete');
-  assert.ok(breakdown.total.missing.includes('Multispectral Camera'));
+  assert.ok(breakdown.total.missing.includes('Synthetic Unknown-Mass Sensor'));
   const calculatorTotal = api.calculateTotalMass(withUnknown);
   assertClose(breakdown.total.knownSubtotalKg, calculatorTotal,
     'known subtotal of selected categories matches calculator known mass');
@@ -305,7 +309,7 @@ test('unknown mass propagates as incomplete/unavailable and never yields a compl
   assert.equal(api.getDisplayResults(withUnknown).summary.estimatedFlightTimeMinutes, undefined);
 
   const view = api.buildMassBreakdownViewModel(withUnknown);
-  const unknownRow = view.rows.find((row) => row.id === `electronics:${multispectral.id}`);
+  const unknownRow = view.rows.find((row) => row.id === `electronics:${syntheticUnknownMass.id}`);
   assert.equal(unknownRow.valueText, 'Unavailable');
   assert.equal(unknownRow.status, 'unavailable');
   assert.equal(unknownRow.valueText.includes('0 kg'), false,

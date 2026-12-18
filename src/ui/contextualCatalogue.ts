@@ -1,4 +1,4 @@
-import { calculateEscQuantity } from '../configurator/calculator';
+import { calculateEscQuantity, isValidMassInput, isValidPowerInput } from '../configurator/calculator';
 import type { DroneConfiguration } from '../configurator/types';
 import {
   contextFromConfiguration,
@@ -9,6 +9,8 @@ import {
   FUTURE_MODULE_DEFINITIONS,
   getCategoryAvailability,
   getElectronicsAvailability,
+  getCategoryLabel,
+  getDependencyNode,
   getFutureModuleAvailability,
   getOptionAvailability,
   getRequiredElectronicsForFrame,
@@ -36,6 +38,10 @@ import {
   type EscCompatibilityEvaluation,
 } from '../configurator/escCompatibility';
 import {
+  evaluateElectronicsImpact,
+  type ElectronicsComponentImpact,
+} from '../configurator/electronicsAccounting';
+import {
   evaluateBatteryCompatibility,
   filterBatteriesForFrame,
   getBatteryDisplayValues,
@@ -49,6 +55,11 @@ import {
   getAgriculturalModulesCategoryAvailability,
 } from '../configurator/agriculturalModules';
 import { resolveMotorPropellerProfile, getMotorPropellerPerformanceSummary } from '../configurator/motorPropellerProfiles';
+import {
+  getSpecificationDisplayLabel,
+  getSpecificationDisplayStatus,
+  resolveSpecificationMetadata,
+} from '../configurator/specificationProvenance';
 import { agriculturalModules } from '../data/agriculturalModules';
 import { batteries } from '../data/batteries';
 import { resolvePropellerGuard } from '../data/propellerGuards';
@@ -75,6 +86,7 @@ export interface CatalogueOption {
   reason?: string;
   compatibilityPreview?: EscCompatibilityEvaluation | BatteryCompatibilityEvaluation;
   batteryComparison?: BatteryComparison;
+  electronicsImpact?: ElectronicsComponentImpact;
 }
 
 export interface CatalogueCategory {
@@ -337,19 +349,89 @@ function specsForBattery(
   ];
 }
 
-function specsForElectronics(id: string, frameId?: string): SpecRow[] {
+function validPositiveVoltage(value: number | undefined): value is number {
+  return value !== undefined && Number.isFinite(value) && value > 0;
+}
+
+function electronicsSpecificationStatus(component: (typeof electronics)[number]): string {
+  const fields: readonly [string, string][] = [
+    ['weightKg', 'mass'],
+    ['averagePowerW', 'power'],
+    ['operatingVoltage', 'voltage'],
+  ];
+  const missing: string[] = [];
+  const statuses: string[] = [];
+  for (const [field, label] of fields) {
+    const metadata = resolveSpecificationMetadata('electronics', component.id, field);
+    if (!metadata) {
+      missing.push(label);
+      continue;
+    }
+    statuses.push(getSpecificationDisplayStatus(metadata));
+    const value = component[field as 'weightKg' | 'averagePowerW' | 'operatingVoltage'];
+    const valid = field === 'weightKg'
+      ? isValidMassInput(value)
+      : field === 'averagePowerW'
+        ? isValidPowerInput(value)
+        : validPositiveVoltage(value);
+    if (!valid) missing.push(label);
+  }
+  if (missing.length > 0) {
+    return `Not specified (${missing.join(', ')})`;
+  }
+  if (statuses.includes('unknown')) return 'Not specified';
+  if (statuses.includes('estimated')) {
+    return `${getSpecificationDisplayLabel('estimated')} - project estimate / reference-based simulation; not manufacturer-verified`;
+  }
+  if (statuses.includes('derived')) {
+    return `${getSpecificationDisplayLabel('derived')} - derived project value; not manufacturer-verified`;
+  }
+  return `${getSpecificationDisplayLabel('documented')} - catalogue baseline; not manufacturer-verified`;
+}
+
+function electronicsDependencySummary(
+  component: (typeof electronics)[number],
+  frameId?: string,
+): string {
+  const parts: string[] = [];
+  const node = getDependencyNode(component.id);
+  if (node && node.requires.length > 0) {
+    parts.push(`Requires ${node.requires.map(getCategoryLabel).join(', ')}`);
+  }
+  if (component.id === 'electronics-camera' && frameId === 'frame-aster-680') {
+    parts.push('Required on VEGA and auto-installed once');
+  }
+  if (component.id === 'electronics-multispectral-camera') {
+    parts.push('VEGA Quad/Hexa integrated sensor extension only; requires front Camera');
+  }
+  if (component.id === 'electronics-rc-receiver') {
+    parts.push('Visual companion: RC antenna (no separate mass/power record; inclusion unresolved)');
+  }
+  if (component.integratedSensorExtension) {
+    parts.push('Integrated sensor extension');
+  }
+  if (parts.length === 0) {
+    parts.push(component.required ? 'Required baseline module' : 'Optional; no additional dependency');
+  }
+  return parts.join('; ');
+}
+
+function specsForElectronics(
+  id: string,
+  frameId?: string,
+  _context?: DependencyContext,
+): SpecRow[] {
   const component = electronics.find((item) => item.id === id);
   if (!component) return [];
   const required = component.required || isElectronicsRequiredForFrame(id, frameId);
-  const unspecified = component.specificationsUnavailable === true;
+  const massValid = isValidMassInput(component.weightKg);
+  const powerValid = isValidPowerInput(component.averagePowerW);
+  const voltageValid = validPositiveVoltage(component.operatingVoltage);
   const specs: SpecRow[] = [
-    { label: 'Mass', value: unspecified || component.weightKg === undefined
-      ? 'Not specified' : `${component.weightKg.toFixed(3)} kg` },
+    { label: 'Mass', value: massValid ? `${component.weightKg!.toFixed(3)} kg` : 'Not specified' },
     { label: 'Category', value: component.category },
-    { label: 'Average power', value: unspecified || component.averagePowerW === undefined
-      ? 'Not specified' : `${component.averagePowerW} W` },
-    { label: 'Operating voltage', value: unspecified || component.operatingVoltage === undefined
-      ? 'Not specified' : `${component.operatingVoltage} V` },
+    { label: 'Average power', value: powerValid ? `${component.averagePowerW} W` : 'Not specified' },
+    { label: 'Operating voltage', value: voltageValid ? `${component.operatingVoltage} V` : 'Not specified' },
     {
       label: 'Installation',
       value: required
@@ -358,12 +440,22 @@ function specsForElectronics(id: string, frameId?: string): SpecRow[] {
           ? 'Optional, integrated sensor extension'
           : 'Optional, single-instance',
     },
+    { label: 'Specification status', value: electronicsSpecificationStatus(component) },
+    { label: 'Dependencies', value: electronicsDependencySummary(component, frameId) },
   ];
   if (component.integratedSensorExtension) {
     specs.push({ label: 'Integration', value: 'VEGA front camera extension' });
   }
-  if (unspecified) {
-    specs.push({ label: 'Catalog notes', value: 'Mass, power and voltage not specified' });
+  const missingFields = [
+    !massValid && 'mass',
+    !powerValid && 'power',
+    !voltageValid && 'voltage',
+  ].filter((field): field is string => Boolean(field));
+  if (missingFields.length > 0) {
+    specs.push({
+      label: 'Catalog notes',
+      value: `Not specified: ${missingFields.join(', ')} (no invented zero value)`,
+    });
   }
   return specs;
 }
@@ -459,6 +551,7 @@ function optionFromAvailability(
   quantity: string,
   compatibilityPreview?: EscCompatibilityEvaluation | BatteryCompatibilityEvaluation,
   batteryComparison?: BatteryComparison,
+  electronicsImpact?: ElectronicsComponentImpact,
 ): CatalogueOption {
   return {
     id,
@@ -472,6 +565,7 @@ function optionFromAvailability(
     reason: availability.reason,
     ...(compatibilityPreview ? { compatibilityPreview } : {}),
     ...(batteryComparison ? { batteryComparison } : {}),
+    ...(electronicsImpact ? { electronicsImpact } : {}),
   };
 }
 
@@ -701,18 +795,28 @@ function buildBatteryCategory(
   };
 }
 
-function buildElectronicsCategory(id: string, context: DependencyContext): CatalogueCategory {
+function buildElectronicsCategory(
+  id: string,
+  context: DependencyContext,
+  configuration: Readonly<DroneConfiguration>,
+): CatalogueCategory {
   const component = electronics.find((item) => item.id === id);
   if (!component) {
     return { id, name: id, kind: 'electronics', status: 'unavailable', options: [] };
   }
   const availability = getElectronicsAvailability(id, context);
+  const impact = evaluateElectronicsImpact(configuration, id, {
+    missionSelected: context.mission !== undefined,
+  });
   const option = optionFromAvailability(
     id,
     component.name,
-    specsForElectronics(id, context.frame?.id),
+    specsForElectronics(id, context.frame?.id, context),
     availability,
     '1 module',
+    undefined,
+    undefined,
+    impact,
   );
   const fallback = getCategoryAvailability(id, context);
   return {
@@ -807,7 +911,7 @@ export function buildWorkshopCatalogue(
       // Required frame-scoped electronics (e.g. the VEGA RGB camera) are shown
       // only in the read-only required-electronics list, not as optional picks.
       if (isElectronicsRequiredForFrame(id, context.frame?.id)) continue;
-      categories.push(buildElectronicsCategory(id, context));
+      categories.push(buildElectronicsCategory(id, context, configuration));
     }
   }
   categories.push(buildAgriculturalModulesCategory(context));
@@ -983,6 +1087,38 @@ export function renderContextualCatalogue(
         heading.textContent = 'Compared to installed battery';
         section.append(heading);
         for (const delta of comparison.deltas) {
+          const row = document.createElement('div');
+          row.className = `catalogue-battery-delta is-${delta.tone}`;
+          row.dataset.delta = delta.key;
+          row.dataset.tone = delta.tone;
+          const deltaLabel = document.createElement('span');
+          deltaLabel.textContent = delta.label;
+          const deltaValue = document.createElement('span');
+          deltaValue.className = 'catalogue-battery-delta-value';
+          deltaValue.textContent = delta.formatted;
+          row.append(deltaLabel, deltaValue);
+          section.append(row);
+        }
+        card.append(section);
+      }
+      if (option.electronicsImpact
+        && option.electronicsImpact.action !== 'unavailable'
+        && (option.electronicsImpact.deltas.length > 0
+          || option.electronicsImpact.componentChanges.length > 0)) {
+        const impact = option.electronicsImpact;
+        const section = document.createElement('div');
+        section.className = 'catalogue-battery-comparison catalogue-electronics-impact';
+        section.dataset.impactAction = impact.action;
+        const heading = document.createElement('h4');
+        heading.textContent = impact.action === 'remove'
+          ? 'Impact preview: removing component'
+          : 'Impact preview: adding component';
+        section.append(heading);
+        const note = document.createElement('p');
+        note.className = 'catalogue-electronics-impact-note';
+        note.textContent = impact.explanation;
+        section.append(note);
+        for (const delta of impact.deltas) {
           const row = document.createElement('div');
           row.className = `catalogue-battery-delta is-${delta.tone}`;
           row.dataset.delta = delta.key;

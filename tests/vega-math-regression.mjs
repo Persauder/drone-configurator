@@ -29,32 +29,55 @@ function make({arms=4, motor='motor-m5010', prop='propeller-vega-v300', esc='esc
 }
 const codes = c => api.validateConfiguration(c).map(item=>item.code);
 const coax = api.VEGA_COAXIAL_MOTOR_ID;
-test('Quad: separate percentages and known subtotal with four independent errors',()=>{
-  const c = make();
+test('Quad standard configuration keeps unchanged baseline numerical results',()=>{
+  const c = make({ms:false});
   const model = api.buildPayloadControlModel(c);
   assert.equal(model.frameLoadPercent.toFixed(1),'166.7');
   assert.equal(model.fillPercent,100);
   assert.equal(api.calculateTotalMass(c).toFixed(3),'11.253');
   const {status,summary,massAccounting} = api.getDisplayResults(c);
-  assert.deepEqual(massAccounting.missing,['Multispectral Camera']);
+  assert.deepEqual(massAccounting.missing,[]);
   assert.ok(massAccounting.estimated.includes('Propeller'));
-  assert.equal(summary.thrustToWeight,undefined);
+  assert.ok(summary.thrustToWeight > 1.59 && summary.thrustToWeight < 1.60);
   assert.equal(summary.estimatedFlightTimeMinutes,undefined);
   assert.deepEqual(status.messages.filter(m=>m.level==='error').map(m=>m.code).sort(),
     ['frame-payload-exceeded','frame-mtow-exceeded','battery-voltage-too-high','esc-continuous-current-too-low'].sort());
-  assert.ok(codes(c).includes('calculation-data-missing'));
+  assert.equal(codes(c).includes('calculation-data-missing'),false);
 });
-test('Standard sensor with no power specification does not silently consume zero',()=>{
-  const c=make({motor:'motor-m3508',battery:'battery-b6-10000',payload:0});
+test('Quad with reference-estimate Multispectral Camera adds mass and power once without missing-data suppression',()=>{
+  const standard=make({ms:false});
+  const multispectral=make({ms:true});
+  const standardMass=api.calculateTotalMass(standard);
+  const multispectralMass=api.calculateTotalMass(multispectral);
+  assert.ok(Math.abs(multispectralMass-standardMass-0.050)<1e-9,
+    'Multispectral Camera reference-estimate mass is counted exactly once');
+  assert.equal(multispectralMass.toFixed(3),'11.303');
+  const standardPower=api.calculateCurrentAndPower(standard);
+  const multispectralPower=api.calculateCurrentAndPower(multispectral);
+  assert.ok(Math.abs(standardPower.electronicsPowerW-11.3)<1e-9);
+  assert.ok(Math.abs(multispectralPower.electronicsPowerW-13.016)<1e-9);
+  assert.ok(Math.abs(multispectralPower.averagePowerW-standardPower.averagePowerW-1.716)<1e-9,
+    'Multispectral average power is counted exactly once in total hover power');
+  const {massAccounting,status}=api.getDisplayResults(multispectral);
+  assert.deepEqual(massAccounting.missing,[]);
+  assert.equal(codes(multispectral).includes('calculation-data-missing'),false);
+  assert.ok(status.messages.some(m=>m.code==='thrust-reserve-moderate'));
+});
+test('Synthetic sensor with no power specification does not silently consume zero',()=>{
+  const base=make({motor:'motor-m3508',battery:'battery-b6-10000',payload:0,ms:false});
+  const camera=base.electronics.find(e=>e.id==='electronics-camera');
+  const c={...base,electronics:[...base.electronics,{
+    ...camera,id:'electronics-synthetic-no-power',name:'Synthetic No-Power Sensor',averagePowerW:undefined,
+  }]};
   assert.equal(api.getConfigurationStatus(c).state,'warning');
   const power=api.calculateCurrentAndPower(c);
   for(const key of ['electronicsPowerW','electronicsCurrent','totalAverageCurrent','totalMaxCurrent','averagePowerW']) {
     assert.equal(power[key],undefined,key);
   }
   assert.ok(api.calculateBatteryEnergyWh(c)>0);
-  const plain={...c,electronics:c.electronics.filter(e=>!e.specificationsUnavailable)};
-  assert.equal(api.getConfigurationStatus(plain).state,'valid');
-  assert.ok(api.getDisplayResults(plain).summary.estimatedFlightTimeMinutes>0);
+  assert.equal(api.getConfigurationStatus(base).state,'valid');
+  assert.ok(api.getDisplayResults(base).summary.estimatedFlightTimeMinutes>0);
+  assert.equal(api.validateConfiguration(base).some(m=>m.code==='calculation-data-missing'),false);
 });
 test('Known lower bound on motor current retains a definite battery error',()=>{
   const c=make({arms:6,esc:'esc-v70',battery:'battery-b6-10000',payload:0});
@@ -104,10 +127,26 @@ test('Full tanks across the supplied VEGA catalogue: no lost frame error or fals
     assert.ok(codes(c).includes('frame-payload-exceeded'));
     assert.equal(summary.estimatedFlightTimeMinutes,undefined);
     const empty={...c,payloadKg:0};
-    if(ms) assert.notEqual(api.getConfigurationStatus(empty).state,'valid');
     if(!c.motor.coaxial){
       assert.ok(codes(c).includes('frame-mtow-exceeded'));
       assert.ok(Math.abs(api.calculateTotalMass(c)-api.calculateTotalMass(empty)-tank.capacityL)<1e-8);
+      if(ms) assert.equal(codes(empty).includes('calculation-data-missing'),false);
+    }
+    if(ms){
+      const standard=make({arms,motor,prop,esc,battery,tank:tank.id,ms:false,payload:0});
+      const msPower=api.calculateCurrentAndPower(empty);
+      const standardPower=api.calculateCurrentAndPower(standard);
+      if(!c.motor.coaxial){
+        assert.ok(Math.abs(api.calculateTotalMass(empty)-api.calculateTotalMass(standard)-0.050)<1e-8,
+          'multispectral configurations include the 0.050 kg reference-estimate mass once');
+        assert.ok(Math.abs(msPower.electronicsPowerW-standardPower.electronicsPowerW-1.716)<1e-8,
+          'multispectral configurations include the 1.716 W reference-estimate power once');
+      } else {
+        assert.equal(api.calculateTotalMass(empty),undefined,
+          'coaxial mass remains unavailable with multispectral camera selected');
+        assert.equal(msPower.electronicsPowerW,undefined,
+          'coaxial power remains unavailable with multispectral camera selected');
+      }
     }
     count++;
   }

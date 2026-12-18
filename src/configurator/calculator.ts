@@ -5,7 +5,7 @@ import {
 } from './frameLayoutProfiles';
 import { resolvePropulsionProfile } from './propulsionArchitecture';
 import { resolveFrameStructuralMassBreakdown } from './frameMass';
-import type { DroneConfiguration, ESC } from './types';
+import type { DroneConfiguration, ElectronicComponent, ESC } from './types';
 
 export interface MassAccountingStatus {
   /** True when every installed component contributing mass has a valid mass. */
@@ -122,14 +122,44 @@ export function calculateEscQuantity(esc: ESC | undefined, rotorCount: number | 
   return rotorCount !== undefined && Number.isInteger(rotorCount) && rotorCount > 0 ? rotorCount : 0;
 }
 
-export function missingPowerComponents(configuration: DroneConfiguration): string[] {
-  return configuration.electronics.filter(({ averagePowerW: watts }) =>
-    watts === undefined || !Number.isFinite(watts) || watts < 0).map(item => item.name);
+export function isValidMassInput(value: number | undefined): value is number {
+  return value !== undefined && Number.isFinite(value) && value >= 0;
 }
 
-function calculateElectronicsPowerW(configuration: DroneConfiguration): number | undefined {
+export function isValidPowerInput(value: number | undefined): value is number {
+  return value !== undefined && Number.isFinite(value) && value >= 0;
+}
+
+export function calculateElectronicsMassKg(
+  electronics: readonly ElectronicComponent[],
+): number {
+  return electronics.reduce(
+    (total, component) => total + validNonNegative(component.weightKg),
+    0,
+  );
+}
+
+export function calculateKnownElectronicsPowerW(
+  electronics: readonly ElectronicComponent[],
+): number {
+  return electronics.reduce(
+    (total, component) => total + (isValidPowerInput(component.averagePowerW)
+      ? component.averagePowerW
+      : 0),
+    0,
+  );
+}
+
+export function missingPowerComponents(configuration: DroneConfiguration): string[] {
+  return configuration.electronics.filter(({ averagePowerW: watts }) =>
+    !isValidPowerInput(watts)).map(item => item.name);
+}
+
+export function calculateElectronicsPowerW(
+  configuration: DroneConfiguration,
+): number | undefined {
   if (missingPowerComponents(configuration).length) return undefined;
-  const watts = configuration.electronics.reduce((sum, item) => sum + item.averagePowerW!, 0);
+  const watts = calculateKnownElectronicsPowerW(configuration.electronics);
   return Number.isFinite(watts) ? watts : undefined;
 }
 
@@ -146,10 +176,7 @@ export function calculateTotalMass(
   const armCount = propulsionProfile.armCount ?? 0;
   const propellerCount = propulsionProfile.propellerCount ?? 0;
 
-  const electronicsMass = configuration.electronics.reduce(
-    (total, component) => total + validNonNegative(component.weightKg),
-    0,
-  );
+  const electronicsMass = calculateElectronicsMassKg(configuration.electronics);
   const propellerGuard = resolvePropellerGuard(configuration.propeller?.guardId);
   const frameMassKg = configuration.frame
     ? (frameMassBreakdown?.knownSubtotalKg ?? frameSpecification?.frameMassKg)

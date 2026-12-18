@@ -183,25 +183,34 @@ for (const battery of batteries) {
 
 for (const component of electronics) {
   const unavailable = component.specificationsUnavailable === true;
+  const referenceEstimated = component.id === 'electronics-multispectral-camera';
   add({
     id: `mass:electronics:${component.id}`,
     category: 'electronics',
     name: component.name,
     componentId: component.id,
     catalogueField: unavailable ? undefined : 'weightKg',
-    classifications: unavailable ? ['unknown'] : ['individually-counted'],
+    classifications: unavailable
+      ? ['unknown']
+      : referenceEstimated
+        ? ['individually-counted', 'estimated']
+        : ['individually-counted'],
     countedInCalculator: !unavailable,
     separateCatalogMassEntry: !unavailable,
-    estimated: false,
+    estimated: referenceEstimated,
     missingMassData: unavailable,
     potentiallyDuplicated: false,
     inclusionStatus: unavailable ? 'unknown' : 'not-applicable',
     sourceReference: unavailable
       ? 'src/data/electronics.ts (specificationsUnavailable); src/configurator/calculator.ts mass status'
-      : 'src/data/electronics.ts; src/configurator/calculator.ts',
+      : referenceEstimated
+        ? 'https://www.mapir.camera/products/survey3w-camera-red-green-nir-rgn-ndvi; src/data/electronics.ts; docs/mathematical-model/03-6-electronics-accounting.md'
+        : 'src/data/electronics.ts; src/configurator/calculator.ts',
     note: unavailable
       ? 'Mass intentionally unspecified. Calculator mass status reports the missing component and marks accounting incomplete; the missing value is not a verified zero.'
-      : 'Catalogue mass counted once when installed. Required electronics are auto-installed by frame/context policy without adding duplicate records.',
+      : referenceEstimated
+        ? 'Project-estimate simulation mass of 0.050 kg based on the MAPIR Survey3W RGN (NDVI) reference camera mass without internal battery; conceptual VEGA integration is not an exact MAPIR product. Counted once when installed; mounting bracket/fastener hardware remains tracked separately as unresolved.'
+        : 'Catalogue mass counted once when installed. Required electronics are auto-installed by frame/context policy without adding duplicate records.',
   });
 }
 

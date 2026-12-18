@@ -343,10 +343,10 @@ test('VEGA auto-installs the existing camera record as required without duplicat
   assert.equal(multispectralRecord.name, 'Multispectral Camera');
   assert.equal(multispectralRecord.required, false);
   assert.equal(multispectralRecord.integratedSensorExtension, true);
-  assert.equal(multispectralRecord.specificationsUnavailable, true);
-  assert.equal(multispectralRecord.weightKg, undefined, 'no invented mass');
-  assert.equal(multispectralRecord.averagePowerW, undefined, 'no invented power');
-  assert.equal(multispectralRecord.operatingVoltage, undefined, 'no invented voltage');
+  assert.equal(multispectralRecord.specificationsUnavailable, undefined);
+  assert.equal(multispectralRecord.weightKg, 0.050, 'reference-based simulation mass');
+  assert.equal(multispectralRecord.averagePowerW, 1.716, 'reference-based simulation power');
+  assert.equal(multispectralRecord.operatingVoltage, 5.2, 'reference-based simulation voltage');
   const multispectralAvailability = api.getElectronicsAvailability('electronics-multispectral-camera', context);
   assert.equal(multispectralAvailability.state, 'available');
   assert.equal(multispectralAvailability.selectable, true);
@@ -361,13 +361,14 @@ test('VEGA auto-installs the existing camera record as required without duplicat
   const cameraOption = requiredCategory.options.find((option) => option.id === 'electronics-camera');
   assert.equal(cameraOption.installed, true);
   assert.equal(cameraOption.state, 'installed');
-  assert.deepEqual(cameraOption.specs, [
-    { label: 'Mass', value: '0.120 kg' },
-    { label: 'Category', value: 'imaging' },
-    { label: 'Average power', value: '6 W' },
-    { label: 'Operating voltage', value: '12 V' },
-    { label: 'Installation', value: 'Required, single-instance' },
-  ], 'only existing camera record specifications are displayed');
+  const cameraSpecs = Object.fromEntries(cameraOption.specs.map((row) => [row.label, row.value]));
+  assert.equal(cameraSpecs.Mass, '0.120 kg');
+  assert.equal(cameraSpecs.Category, 'imaging');
+  assert.equal(cameraSpecs['Average power'], '6 W');
+  assert.equal(cameraSpecs['Operating voltage'], '12 V');
+  assert.equal(cameraSpecs.Installation, 'Required, single-instance');
+  assert.match(cameraSpecs['Specification status'], /Documented.*catalogue baseline.*not manufacturer-verified/i);
+  assert.match(cameraSpecs.Dependencies, /Required on VEGA and auto-installed once/i);
   assert.equal(categories.some((category) => category.id === 'electronics-camera'), false,
     'no separate optional camera-selection category on VEGA');
   assert.equal(categories.find((category) => category.id === 'electronics-gimbal').status, 'unavailable');
@@ -380,9 +381,13 @@ test('VEGA auto-installs the existing camera record as required without duplicat
   const multispectralOption = multispectralCategory.options[0];
   assert.equal(multispectralOption.id, 'electronics-multispectral-camera');
   assert.equal(multispectralOption.state, 'available');
-  assert.ok(multispectralOption.specs.some((row) => row.label === 'Mass' && row.value === 'Not specified'));
+  assert.ok(multispectralOption.specs.some((row) => row.label === 'Mass' && row.value === '0.050 kg'));
+  assert.ok(multispectralOption.specs.some((row) => row.label === 'Average power' && row.value === '1.716 W'));
+  assert.ok(multispectralOption.specs.some((row) => row.label === 'Operating voltage' && row.value === '5.2 V'));
   assert.ok(multispectralOption.specs.some((row) => row.label === 'Installation'
     && row.value === 'Optional, integrated sensor extension'));
+  assert.match(multispectralOption.specs.find((row) => row.label === 'Specification status').value,
+    /Estimated.*project estimate.*reference-based simulation.*not manufacturer-verified/i);
   const future = categories.find((category) => category.id === 'future-modules');
   assert.equal(future.options.some((option) => option.id === 'future-multispectral-camera'), false);
   assert.equal(categories.some((category) => category.id === 'electronics-camera'), false);
