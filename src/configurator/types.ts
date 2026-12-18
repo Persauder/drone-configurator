@@ -22,6 +22,8 @@ export interface Frame extends DroneComponent {
 export interface Motor extends Omit<DroneComponent, 'weightKg'> {
     /** Standard motors carry validated project data; conceptual coaxial modules omit it. */
     weightKg?: number;
+    /** Structured KV value from the existing catalogue name; omitted for conceptual coaxial modules. */
+    kv?: number;
     minVoltage?: number;
     maxVoltage?: number;
     averageCurrent?: number;

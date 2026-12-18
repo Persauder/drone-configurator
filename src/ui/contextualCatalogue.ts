@@ -35,8 +35,10 @@ import {
   getAgriculturalModuleOptionAvailability,
   getAgriculturalModulesCategoryAvailability,
 } from '../configurator/agriculturalModules';
+import { resolveMotorPropellerProfile, getMotorPropellerPerformanceSummary } from '../configurator/motorPropellerProfiles';
 import { agriculturalModules } from '../data/agriculturalModules';
 import { batteries } from '../data/batteries';
+import { resolvePropellerGuard } from '../data/propellerGuards';
 import { electronics } from '../data/electronics';
 import { escs } from '../data/escs';
 import { frames } from '../data/frames';
@@ -127,24 +129,91 @@ function specsForMotor(id: string): SpecRow[] {
       { label: 'Type', value: 'Reinforced integrated coaxial motor for dual counter-rotating propellers (concept)' },
       { label: 'Visual mounting', value: 'One top + one bottom propeller mounting point' },
       { label: 'Propeller arrangement', value: 'Two two-blade propellers per module (selected separately)' },
-      { label: 'Performance data', value: 'Unavailable — conceptual module; no validated KV, thrust, current, efficiency or mass data' },
+      { label: 'Performance data', value: 'Performance data unavailable: no validated KV, thrust, current, efficiency or mass data' },
       { label: 'Calculations', value: 'Unavailable for coaxial configurations' },
     ];
   }
   return [
+    ...(motor.kv !== undefined ? [{ label: 'KV', value: `${motor.kv} KV` }] : []),
     { label: 'Mass', value: `${(motor.weightKg ?? 0).toFixed(3)} kg` },
-    { label: 'Voltage range', value: `${(motor.minVoltage ?? 0).toFixed(1)}–${(motor.maxVoltage ?? 0).toFixed(1)} V` },
-    { label: 'Average current', value: `${motor.averageCurrent ?? 0} A` },
-    { label: 'Maximum current', value: `${motor.maxCurrent ?? 0} A` },
-    { label: 'Max thrust', value: `${(motor.maxThrustKg ?? 0).toFixed(2)} kgf` },
+    { label: 'Voltage range', value: `${(motor.minVoltage ?? 0).toFixed(1)}-${(motor.maxVoltage ?? 0).toFixed(1)} V` },
+    { label: 'Average current', value: `${motor.averageCurrent ?? 0} A (catalogue rating)` },
+    { label: 'Maximum current', value: `${motor.maxCurrent ?? 0} A (catalogue rating)` },
+    { label: 'Catalogue thrust rating', value: `${(motor.maxThrustKg ?? 0).toFixed(2)} kgf (catalogue rating)` },
+    { label: 'Performance data status', value: 'Catalogue rating only - combination-specific performance unavailable' },
   ];
 }
 
-function specsForPropeller(id: string, coaxial = false): SpecRow[] {
+function guardAvailabilityLabel(propeller: (typeof propellers)[number]): string {
+  if (propeller.guardId) {
+    const guard = resolvePropellerGuard(propeller.guardId);
+    return guard ? `Included (${guard.name})` : 'Guard data unavailable';
+  }
+  const guardedVariant = propellers.find((candidate) =>
+    candidate.guardId
+    && candidate.id !== propeller.id
+    && candidate.diameterInch === propeller.diameterInch
+    && candidate.pitchInch === propeller.pitchInch
+    && candidate.bladeCount === propeller.bladeCount);
+  return guardedVariant ? 'Available as guarded catalogue variant' : 'Not available';
+}
+
+function selectedMotorCompatibilityLabel(
+  propeller: (typeof propellers)[number],
+  context: DependencyContext | undefined,
+): { compatibility: string; performance: string } {
+  if (!context?.motor) {
+    return {
+      compatibility: 'Select a motor to inspect compatibility',
+      performance: 'Motor selection required',
+    };
+  }
+  const selection = {
+    frame: context.frame,
+    rotorCount: context.rotorCount,
+    motor: context.motor,
+    propeller,
+  };
+  const resolution = resolveMotorPropellerProfile(selection);
+  const performance = getMotorPropellerPerformanceSummary(selection);
+  let compatibility: string;
+  if (resolution.resolutionStatus === 'resolved') {
+    if (resolution.catalogueSelectable && resolution.compatibleWithDigitalFrame) {
+      compatibility = resolution.digitallyFitted
+        ? 'Catalogue selectable; digital fit verified (virtual)'
+        : 'Catalogue selectable; digital fit not verified';
+      if (resolution.architecture === 'coaxial') compatibility += '; conceptual coaxial';
+    } else {
+      compatibility = 'Not selectable with selected motor/frame';
+    }
+  } else if (resolution.resolutionStatus === 'catalogue-fallback') {
+    compatibility = resolution.catalogueSelectable
+      ? 'Catalogue fallback; digital fit not verified'
+      : 'Not selectable with selected motor/frame';
+  } else {
+    compatibility = 'Unknown or incomplete motor-propeller combination';
+  }
+  const performanceLabel = performance.classification === 'missing' || resolution.architecture === 'coaxial'
+    ? 'Performance data unavailable (conceptual coaxial)'
+    : performance.classification === 'component-catalogue-rating'
+      ? 'Catalogue rating only (legacy simulation fallback; not combination-verified)'
+      : performance.dataLabel;
+  return {
+    compatibility: `${context.motor.name}: ${compatibility}`,
+    performance: performanceLabel,
+  };
+}
+
+function specsForPropeller(
+  id: string,
+  coaxial = false,
+  context?: DependencyContext,
+): SpecRow[] {
   const propeller = propellers.find((item) => item.id === id);
   if (!propeller) return [];
   const estimated = propeller.estimated === true;
   const diameterMm = Math.round(propeller.diameterInch * 25.4 * 10) / 10;
+  const compatibility = selectedMotorCompatibilityLabel(propeller, context);
   return [
     { label: 'Mass', value: `${propeller.weightKg.toFixed(3)} kg${estimated ? ' (estimate)' : ''}` },
     {
@@ -153,6 +222,9 @@ function specsForPropeller(id: string, coaxial = false): SpecRow[] {
     },
     { label: 'Pitch', value: `${propeller.pitchInch}"${estimated ? ' (nominal)' : ''}` },
     { label: 'Blades', value: String(propeller.bladeCount) },
+    { label: 'Guard availability', value: guardAvailabilityLabel(propeller) },
+    { label: 'Selected motor compatibility', value: compatibility.compatibility },
+    { label: 'Performance data status', value: compatibility.performance },
     ...(estimated ? [
       { label: 'Compatibility', value: 'VEGA Quad/Hexa - virtual geometric fit only' },
       { label: 'Data status', value: 'Project estimate; real-world performance unverified' },
@@ -160,7 +232,7 @@ function specsForPropeller(id: string, coaxial = false): SpecRow[] {
     ...(coaxial ? [
       { label: 'Architecture', value: 'Coaxial motor module dual-propeller pair per arm (concept)' },
       { label: 'Pair layout', value: 'Bottom CCW + top CW, 2 blades each' },
-      { label: 'Calculations', value: 'Unavailable — conceptual visualization only' },
+      { label: 'Calculations', value: 'Unavailable - conceptual visualization only' },
     ] : []),
   ];
 }
@@ -474,7 +546,7 @@ function buildPropulsionCategory(
     for (const propeller of list) {
       const availability = getOptionAvailability('propeller', propeller.id, context);
       options.push(optionFromAvailability(
-        propeller.id, propeller.name, specsForPropeller(propeller.id, coaxial), availability,
+        propeller.id, propeller.name, specsForPropeller(propeller.id, coaxial, context), availability,
         propellerQty,
       ));
     }

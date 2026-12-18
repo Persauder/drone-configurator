@@ -29,6 +29,7 @@ export type SpecificationVerificationStatus =
 
 export type SpecificationUnit =
   | 'kg'
+  | 'KV'
   | 'V'
   | 'A'
   | 'kgf'
@@ -125,7 +126,7 @@ export const CATALOGUE_SPECIFICATION_FIELDS: Readonly<
     'weightKg', 'allowedRotorCounts', 'maxPayloadKg', 'maxTakeoffWeightKg', 'maxPropellerDiameterInch',
   ]),
   motor: Object.freeze([
-    'weightKg', 'minVoltage', 'maxVoltage', 'averageCurrent', 'maxCurrent', 'maxThrustKg',
+    'weightKg', 'kv', 'minVoltage', 'maxVoltage', 'averageCurrent', 'maxCurrent', 'maxThrustKg',
   ]),
   propeller: Object.freeze(['weightKg', 'diameterInch', 'pitchInch', 'bladeCount']),
   propellerGuard: Object.freeze(['weightKg', 'innerDiameterMm', 'outerDiameterMm']),
@@ -140,6 +141,7 @@ export const CATALOGUE_SPECIFICATION_FIELDS: Readonly<
 export const SPECIFICATION_FIELD_UNITS: Readonly<Record<string, SpecificationUnit>> =
   Object.freeze({
     weightKg: 'kg',
+    kv: 'KV',
     frameMassKg: 'kg',
     emptyMassKg: 'kg',
     allowedRotorCounts: 'count',

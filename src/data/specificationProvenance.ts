@@ -97,6 +97,7 @@ for (const frame of frames) {
 
 const MOTOR_FIELDS: readonly [string, SpecificationUnit][] = [
   ['weightKg', 'kg'],
+  ['kv', 'KV'],
   ['minVoltage', 'V'],
   ['maxVoltage', 'V'],
   ['averageCurrent', 'A'],
@@ -113,7 +114,15 @@ for (const motor of motors) {
         `${MOTOR_SOURCE} (${motor.id} conceptual entry)`,
         unit,
         'unavailable',
-        'Intentionally omitted: the reinforced coaxial module is a visual concept without validated mass, voltage, current or thrust specifications. Calculations must remain unavailable; no equivalent two-motor or arbitrary values are substituted.',
+        'Intentionally omitted: the reinforced coaxial module is a visual concept without validated mass, KV, voltage, current or thrust specifications. Calculations must remain unavailable; no equivalent two-motor or arbitrary values are substituted.',
+      ));
+    } else if (field === 'kv') {
+      add('motor', motor.id, field, meta(
+        'CATALOGUE_DEFAULT',
+        `${MOTOR_SOURCE} (existing motor display name/catalogue entry)`,
+        unit,
+        'unverified',
+        'Structured KV field populated from the existing project catalogue display name; no new manufacturer rating or KV value was inferred. Catalogue baseline only.',
       ));
     } else {
       add('motor', motor.id, field, meta(
@@ -121,7 +130,7 @@ for (const motor of motors) {
         MOTOR_SOURCE,
         unit,
         'unverified',
-        'Project catalogue baseline ("Project-level consistent values" for the medium VEGA family); no external manufacturer datasheet or independent test source is recorded.',
+        'Project catalogue baseline ("Project-level consistent values" for the medium VEGA family); no external manufacturer datasheet or independent test source is recorded. maxThrustKg is a component-level catalogue rating, not combination-specific motor-propeller performance.',
       ));
     }
   }

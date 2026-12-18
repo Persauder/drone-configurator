@@ -59,9 +59,9 @@ function metadataView(metadata) {
 
 test('specification metadata lookup centralizes per-field provenance and preserves legacy catalogue keys', () => {
   const entries = api.getSpecificationMetadataEntries();
-  assert.equal(entries.length, 222);
+  assert.equal(entries.length, 230);
   assert.equal(new Set(entries.map((entry) =>
-    api.specificationMetadataKey(entry.category, entry.componentId, entry.field))).size, 222);
+    api.specificationMetadataKey(entry.category, entry.componentId, entry.field))).size, 230);
   for (const entry of entries) {
     assert.ok(entry.metadata.sourceReference.trim().length > 0);
     assert.equal(typeof entry.metadata.estimated, 'boolean');
@@ -80,6 +80,20 @@ test('specification metadata lookup centralizes per-field provenance and preserv
   assert.equal(motorThrust.sourceType, 'CATALOGUE_DEFAULT');
   assert.equal(motorThrust.unit, 'kgf');
   assert.match(motorThrust.note, /manufacturer datasheet/i);
+  assert.match(motorThrust.note, /catalogue rating/i);
+  const motorKv = api.resolveSpecificationMetadata('motor', 'motor-m4012', 'kv');
+  assert.equal(motorKv.sourceType, 'CATALOGUE_DEFAULT');
+  assert.equal(motorKv.unit, 'KV');
+  assert.equal(motorKv.estimated, false);
+  assert.match(motorKv.note, /existing project catalogue display name/i);
+  const coaxialKv = api.resolveSpecificationMetadata('motor', 'motor-vega-coaxial-reinforced', 'kv');
+  assert.equal(coaxialKv.sourceType, 'UNKNOWN');
+  assert.equal(coaxialKv.verificationStatus, 'unavailable');
+  assert.equal(coaxialKv.unit, 'KV');
+  assert.equal(byId(api.motors, 'motor-m4012').kv, 400);
+  assert.equal(byId(api.motors, 'motor-m2216').kv, 880);
+  assert.equal(byId(api.motors, 'motor-m6215').kv, 170);
+  assert.equal(byId(api.motors, 'motor-vega-coaxial-reinforced').kv, undefined);
 
   const coaxialMass = api.resolveSpecificationMetadata(
     'motor', 'motor-vega-coaxial-reinforced', 'weightKg',
@@ -223,27 +237,27 @@ test('catalogue coverage inventory has complete provenance and no invalid produc
     electronics: 8,
     agriculturalModule: 3,
   });
-  assert.equal(report.specifications.total, 222);
-  assert.equal(report.specifications.populated, 213);
-  assert.equal(report.specifications.missing, 9);
+  assert.equal(report.specifications.total, 230);
+  assert.equal(report.specifications.populated, 220);
+  assert.equal(report.specifications.missing, 10);
   assert.equal(report.specifications.frameLayoutEntries.length, 24);
   assert.equal(report.specifications.entries.every((entry) => Boolean(entry.metadata)), true);
   assert.equal(report.specifications.frameLayoutEntries.every((entry) => Boolean(entry.metadata)), true);
-  assert.equal(Object.values(report.specifications.sourceTypeCounts).reduce((a, b) => a + b, 0), 222);
-  assert.equal(Object.values(report.specifications.displayStatusCounts).reduce((a, b) => a + b, 0), 222);
+  assert.equal(Object.values(report.specifications.sourceTypeCounts).reduce((a, b) => a + b, 0), 230);
+  assert.equal(Object.values(report.specifications.displayStatusCounts).reduce((a, b) => a + b, 0), 230);
   assert.deepEqual(report.specifications.sourceTypeCounts, {
-    CATALOGUE_DEFAULT: 194,
+    CATALOGUE_DEFAULT: 201,
     MEASURED_DIGITAL_GEOMETRY: 4,
     MANUFACTURER_DOCUMENTED: 0,
     PROJECT_ESTIMATE: 11,
     DERIVED_VALUE: 4,
-    UNKNOWN: 9,
+    UNKNOWN: 10,
   });
   assert.deepEqual(report.specifications.displayStatusCounts, {
-    documented: 194,
+    documented: 201,
     estimated: 11,
     derived: 8,
-    unknown: 9,
+    unknown: 10,
   });
   assert.equal(report.missingProvenance.length, 0);
   assert.equal(report.invalidNumericValues.length, 0);
@@ -251,7 +265,7 @@ test('catalogue coverage inventory has complete provenance and no invalid produc
   assert.equal(report.duplicateComponentIds.length, 0);
   assert.equal(report.missingSourceReferences.length, 0);
   assert.equal(report.unsupportedPerformanceClaims.length, 0);
-  assert.equal(report.missingSpecifications.length, 9);
+  assert.equal(report.missingSpecifications.length, 10);
   assert.equal(report.missingGeometrySpecifications.length, 6);
   assert.deepEqual(
     report.missingAssetMappings.map((entry) => `${entry.category}:${entry.componentId}`).sort(),
@@ -285,6 +299,7 @@ test('missing and unknown data are explicit and never fabricated', () => {
       'electronics:electronics-multispectral-camera.operatingVoltage',
       'electronics:electronics-multispectral-camera.weightKg',
       'motor:motor-vega-coaxial-reinforced.averageCurrent',
+      'motor:motor-vega-coaxial-reinforced.kv',
       'motor:motor-vega-coaxial-reinforced.maxCurrent',
       'motor:motor-vega-coaxial-reinforced.maxThrustKg',
       'motor:motor-vega-coaxial-reinforced.maxVoltage',
@@ -298,7 +313,7 @@ test('missing and unknown data are explicit and never fabricated', () => {
     assert.equal(api.isUnknownSpecification(missing.metadata), true);
   }
   const coaxial = byId(api.motors, 'motor-vega-coaxial-reinforced');
-  for (const field of ['weightKg', 'minVoltage', 'maxVoltage', 'averageCurrent', 'maxCurrent', 'maxThrustKg']) {
+  for (const field of ['weightKg', 'kv', 'minVoltage', 'maxVoltage', 'averageCurrent', 'maxCurrent', 'maxThrustKg']) {
     assert.equal(coaxial[field], undefined);
   }
   const multispectral = byId(api.electronics, 'electronics-multispectral-camera');

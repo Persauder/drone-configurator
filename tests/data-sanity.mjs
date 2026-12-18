@@ -44,7 +44,7 @@ function checkComponent(category, item) {
   if (conceptualCoaxialMotor) {
     check(item.conceptual === true, 'conceptual coaxial motor must be marked conceptual');
     for (const field of [
-      'weightKg', 'minVoltage', 'maxVoltage', 'averageCurrent', 'maxCurrent', 'maxThrustKg',
+      'weightKg', 'kv', 'minVoltage', 'maxVoltage', 'averageCurrent', 'maxCurrent', 'maxThrustKg',
     ]) {
       check(item[field] === undefined,
         `${field} must be omitted for conceptual coaxial motors (no invented specifications)`);
@@ -75,7 +75,7 @@ function checkComponent(category, item) {
       break;
     case 'motors':
       if (conceptualCoaxialMotor) break;
-      positive('minVoltage', 'maxVoltage', 'averageCurrent', 'maxCurrent', 'maxThrustKg');
+      positive('kv', 'minVoltage', 'maxVoltage', 'averageCurrent', 'maxCurrent', 'maxThrustKg');
       check(item.maxVoltage >= item.minVoltage, 'maxVoltage must be >= minVoltage');
       check(item.maxCurrent >= item.averageCurrent, 'maxCurrent must be >= averageCurrent');
       break;

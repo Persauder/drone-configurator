@@ -1,4 +1,5 @@
 import { calculateBasicSummary, getMassAccountingStatus } from './calculator';
+import { getMotorPropellerPerformanceSummary } from './motorPropellerProfiles';
 import { validateConfiguration } from './validator';
 import type { ValidationMessage } from './validator';
 import type { DroneConfiguration } from './types';
@@ -90,8 +91,9 @@ export function getDisplayResults(
   const status = getConfigurationStatus(configuration, options);
   const summary = calculateBasicSummary(configuration, options);
   const massAccounting = getMassAccountingStatus(configuration, options);
+  const performanceProvenance = getMotorPropellerPerformanceSummary(configuration);
   if (status.state === 'invalid' || status.missing.length || !massAccounting.complete) {
     summary.estimatedFlightTimeMinutes = undefined;
   }
-  return { status, summary, massAccounting };
+  return { status, summary, massAccounting, performanceProvenance };
 }

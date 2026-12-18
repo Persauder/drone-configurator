@@ -100,6 +100,7 @@ export function createWorkshopUI(
         <div><dt>Total mass</dt><dd id="workshop-mass">--</dd></div>
         <div id="workshop-mtow-row" hidden><dt>Mass / MTOW</dt><dd id="workshop-mtow"></dd></div>
         <div><dt>Flight time</dt><dd id="workshop-flight-time">--</dd></div>
+        <div id="workshop-performance-provenance-row" hidden><dt>Performance basis</dt><dd id="workshop-performance-provenance">--</dd></div>
       </dl>
       <details id="workshop-mass-breakdown" class="workshop-mass-breakdown">
         <summary>Mass breakdown</summary>
@@ -155,6 +156,8 @@ export function createWorkshopUI(
   const mtowRow = root.querySelector<HTMLElement>('#workshop-mtow-row')!;
   const mtow = root.querySelector<HTMLElement>('#workshop-mtow')!;
   const flightTime = root.querySelector<HTMLElement>('#workshop-flight-time')!;
+  const performanceProvenanceRow = root.querySelector<HTMLElement>('#workshop-performance-provenance-row')!;
+  const performanceProvenanceStatus = root.querySelector<HTMLElement>('#workshop-performance-provenance')!;
   const payloadHost = root.querySelector<HTMLElement>('#workshop-payload-control')!;
   const massBreakdownHost = root.querySelector<HTMLElement>('#workshop-mass-breakdown-content')!;
   const statusLine = root.querySelector<HTMLElement>('#workshop-status-line')!;
@@ -214,7 +217,7 @@ export function createWorkshopUI(
     progressFill.style.width = `${selectedCount / COMPONENT_KEYS.length * 100}%`;
     progressTrack.setAttribute('aria-valuenow', String(selectedCount));
 
-    const { status, summary, massAccounting } = getDisplayResults(configuration);
+    const { status, summary, massAccounting, performanceProvenance } = getDisplayResults(configuration);
     mass.textContent = configuration.frame && summary.totalMassKg !== undefined
       ? `${summary.totalMassKg.toFixed(2)} kg${massAccounting.complete ? '' : ' (incomplete)'}`
       : '--';
@@ -224,9 +227,26 @@ export function createWorkshopUI(
         : '')
       : `Mass accounting incomplete - missing: ${massAccounting.missing.join(', ')}`;
     renderMassBreakdownContent(massBreakdownHost, configuration);
+    const performanceAvailable = Boolean(configuration.motor || configuration.propeller);
+    performanceProvenanceRow.style.display = performanceAvailable ? 'flex' : 'none';
+    performanceProvenanceRow.hidden = !performanceAvailable;
+    if (performanceAvailable) {
+      performanceProvenanceStatus.textContent = performanceProvenance.estimated
+        ? 'Catalogue rating (estimated)'
+        : performanceProvenance.performanceDataAvailable && performanceProvenance.manufacturerVerified
+          ? 'Documented'
+          : 'Unavailable';
+      performanceProvenanceStatus.title = performanceProvenance.note;
+      performanceProvenanceStatus.dataset.provenance = performanceProvenance.estimated
+        ? 'estimated'
+        : performanceProvenance.unavailable ? 'unavailable' : 'documented';
+    }
     flightTime.textContent = summary.estimatedFlightTimeMinutes !== undefined
-      ? `${summary.estimatedFlightTimeMinutes.toFixed(1)} min`
+      ? `${performanceProvenance.estimated ? '~' : ''}${summary.estimatedFlightTimeMinutes.toFixed(1)} min`
       : '--';
+    flightTime.title = summary.estimatedFlightTimeMinutes !== undefined && performanceProvenance.estimated
+      ? performanceProvenance.note
+      : '';
     const limit = resolveFrameSpecificationForConfiguration(configuration)?.maxTakeoffWeightKg;
     mtowRow.style.display = configuration.frame && !status.missing.length ? 'flex' : 'none';
     mtowRow.hidden = mtowRow.style.display === 'none';

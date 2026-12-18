@@ -74,8 +74,14 @@ test('coaxial motors are selectable directly in the VEGA Motors selector with no
   ]);
   const standard4012 = motorCategory.options.find((option) => option.id === 'motor-m4012');
   assert.deepEqual(standard4012.specs.map((row) => row.label), [
-    'Mass', 'Voltage range', 'Average current', 'Maximum current', 'Max thrust',
+    'KV', 'Mass', 'Voltage range', 'Average current', 'Maximum current',
+    'Catalogue thrust rating', 'Performance data status',
   ]);
+  const standard4012Specs = Object.fromEntries(standard4012.specs.map((row) => [row.label, row.value]));
+  assert.equal(standard4012Specs.KV, '400 KV');
+  assert.match(standard4012Specs['Average current'], /17 A \(catalogue rating\)/);
+  assert.match(standard4012Specs['Catalogue thrust rating'], /3\.20 kgf \(catalogue rating\)/);
+  assert.match(standard4012Specs['Performance data status'], /Catalogue rating/i);
   assert.equal(standard4012.quantity, '4');
 
   const coaxialOptions = motorCategory.options.filter((option) => option.id.startsWith('motor-vega-coaxial'));

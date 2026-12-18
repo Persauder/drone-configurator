@@ -140,34 +140,53 @@ export function createResultsView(): ResultsView {
   };
 
   const update = (): void => {
-    const { status, summary, massAccounting } = getDisplayResults(configuration);
+    const { status, summary, massAccounting, performanceProvenance } = getDisplayResults(configuration);
     const complete = status.missing.length === 0;
+    const estimated = (text: string): string =>
+      performanceProvenance.estimated ? `~${text}` : text;
+    const setEstimatedTitle = (element: HTMLElement): void => {
+      if (complete && performanceProvenance.estimated) {
+        element.title = performanceProvenance.note;
+        element.dataset.provenance = 'estimated';
+      } else {
+        element.removeAttribute('title');
+        delete element.dataset.provenance;
+      }
+    };
 
     elements.mission.textContent = missionOptions.find((item) => item.id === configuration.mission)?.name ?? '--';
     elements.totalMass.textContent = complete && summary.totalMassKg !== undefined
       ? `${summary.totalMassKg.toFixed(2)} kg${massAccounting.complete ? '' : ' (incomplete)'}`
       : '--';
     elements.averageCurrent.textContent = complete && summary.averageCurrentA !== undefined
-      ? `${summary.averageCurrentA.toFixed(1)} A`
+      ? estimated(`${summary.averageCurrentA.toFixed(1)} A`)
       : '--';
     elements.maximumCurrent.textContent = complete && summary.maximumCurrentA !== undefined
-      ? `${summary.maximumCurrentA.toFixed(1)} A`
+      ? estimated(`${summary.maximumCurrentA.toFixed(1)} A`)
       : '--';
-    elements.averagePower.textContent = complete ? formatPower(summary.averagePowerW) : '--';
+    elements.averagePower.textContent = complete && summary.averagePowerW !== undefined
+      ? estimated(formatPower(summary.averagePowerW))
+      : '--';
     elements.batteryEnergy.textContent = complete ? formatBatteryEnergy(summary.batteryEnergyWh) : '--';
     elements.usableBatteryEnergy.textContent = complete ? formatBatteryEnergy(summary.usableBatteryEnergyWh) : '--';
     elements.estimatedFlightTime.textContent = complete && summary.estimatedFlightTimeMinutes !== undefined
-      ? `${summary.estimatedFlightTimeMinutes.toFixed(1)} min`
+      ? estimated(`${summary.estimatedFlightTimeMinutes.toFixed(1)} min`)
       : '--';
     elements.totalThrust.textContent = complete && summary.totalThrustKg !== undefined
-      ? `${summary.totalThrustKg.toFixed(2)} kgf`
+      ? estimated(`${summary.totalThrustKg.toFixed(2)} kgf`)
       : '--';
     elements.thrustToWeight.textContent = complete && summary.thrustToWeight !== undefined
-      ? summary.thrustToWeight.toFixed(2)
+      ? estimated(summary.thrustToWeight.toFixed(2))
       : '--';
     elements.thrustPerformance.textContent = complete
       ? getThrustPerformanceLabel(summary.thrustToWeight)
       : '--';
+    for (const element of [
+      elements.averageCurrent, elements.maximumCurrent, elements.averagePower,
+      elements.estimatedFlightTime, elements.totalThrust, elements.thrustToWeight,
+    ]) {
+      setEstimatedTitle(element);
+    }
     elements.requiredVoltage.textContent = complete
       && summary.requiredVoltageMin !== undefined
       && summary.requiredVoltageMax !== undefined
